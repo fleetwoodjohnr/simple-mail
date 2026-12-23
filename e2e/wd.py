@@ -52,6 +52,15 @@ class Session:
         raise SystemExit(f"timed out waiting for {xpath}")
 
     def click(self, xpath, timeout=30):
+        for last in (False, False, True):
+            try:
+                return self._click(xpath, timeout)
+            except RuntimeError as e:
+                # The screen was redrawn between finding the element and clicking it: find it again.
+                if last or "stale element reference" not in str(e):
+                    raise
+
+    def _click(self, xpath, timeout):
         e = self.wait(xpath, timeout)
         # To the middle of the window, clear of the sticky header and footer bars. Focused
         # first: focusing on mousedown scrolls a partly hidden element in a nested scroll
