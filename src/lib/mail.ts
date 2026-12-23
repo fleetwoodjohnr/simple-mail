@@ -107,3 +107,12 @@ export function misleading(text: string, href: string): boolean {
 
 /** Sender checks the receiving server reported as failed. */
 export const failedChecks = (auth: string) => [...auth.matchAll(/(spf|dkim|dmarc)=(fail|softfail|permerror)/g)].map((m) => m[1]!.toUpperCase())
+
+/** What to say under a Gmail app password as it is typed: Google's are 16 letters, shown in fours. */
+export function appPasswordNote(typed: string): { state: 'typing' | 'ok' | 'wrong'; text: string } | null {
+  const value = typed.replace(/\s/g, '')
+  if (!value) return null
+  if (/^[a-z]{16}$/i.test(value)) return { state: 'ok', text: 'That looks like an app password' }
+  if (/^[a-z]{1,15}$/i.test(value)) return { state: 'typing', text: `${value.length} of 16 letters` }
+  return { state: 'wrong', text: 'An app password is exactly 16 letters. This looks like a different password.' }
+}

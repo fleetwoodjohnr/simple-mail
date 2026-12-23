@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Account, Body, Head } from './ipc'
-import { answer, failedChecks, fromMailto, misleading, recipients } from './mail'
+import { appPasswordNote, answer, failedChecks, fromMailto, misleading, recipients } from './mail'
 
 const account = { id: 1, email: 'me@x.com' } as Account
 const head = {
@@ -33,4 +33,11 @@ describe('warnings', () => {
     expect(misleading('Click here', 'https://evil.example')).toBe(false)
   })
   it('reads failed sender checks', () => expect(failedChecks('spf=pass dkim=fail dmarc=softfail')).toEqual(['DKIM', 'DMARC']))
+})
+
+it('a Gmail app password is recognised, and another password is not', () => {
+  expect(appPasswordNote('abcd efgh ijkl mnop')?.state).toBe('ok')
+  expect(appPasswordNote('abcd efgh')?.state).toBe('typing')
+  expect(appPasswordNote('Summer2026!')?.state).toBe('wrong')
+  expect(appPasswordNote('')).toBeNull()
 })

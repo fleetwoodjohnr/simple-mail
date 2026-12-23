@@ -52,7 +52,8 @@ async function start() {
   })
 }
 
-function TitleBar() {
+/** `welcome`: the first run has nothing to switch between or search yet. */
+function TitleBar({ welcome }: { welcome: boolean }) {
   const mode = useApp((s) => s.mode)
   const query = useApp((s) => s.query)
   const update = useApp((s) => s.update)
@@ -66,43 +67,51 @@ function TitleBar() {
   }, [])
   return (
     <header data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-workspace pl-3 pr-1.5">
-      <div role="tablist" aria-label="Section" className="flex gap-0.5 rounded-lg bg-hover p-0.5">
-        {([['mail', 'Mail', Mail], ['calendar', 'Calendar', CalendarDays]] as const).map(([id, label, Icon]) => (
-          <button key={id} role="tab" aria-selected={mode === id} onClick={() => set({ mode: id })} className={cx('flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium', mode === id ? 'bg-panel shadow-[0_1px_2px_rgb(0_0_0/0.1)]' : 'text-text-2')}>
-            <Icon className="size-3.5" />
-            {label}
-          </button>
-        ))}
-      </div>
-      <Btn variant="primary" size="sm" onClick={() => void runCommand('compose')}>
-        <SquarePen className="size-3.5" /> New message
-      </Btn>
-      <div data-tauri-drag-region className="h-full flex-1" />
-      <label className="flex h-8 w-[clamp(180px,34vw,440px)] items-center gap-2 rounded-lg border border-border bg-panel px-2.5 focus-within:border-accent">
-        <Search className="size-3.5 shrink-0 text-text-3" />
-        <input
-          id="search"
-          value={query}
-          onChange={(e) => (set({ mode: 'mail' }), search(e.target.value))}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') (search(''), e.currentTarget.blur())
-            if (e.key === 'Enter' || e.key === 'ArrowDown') e.currentTarget.blur()
-          }}
-          placeholder="Search mail  (from: to: subject: has:attachment before: after:)"
-          aria-label="Search mail"
-          spellCheck={false}
-          className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-text-3"
-        />
-      </label>
-      <div data-tauri-drag-region className="h-full flex-1" />
+      {welcome ? (
+        <div data-tauri-drag-region className="h-full flex-1" />
+      ) : (
+        <>
+          <div role="tablist" aria-label="Section" className="flex gap-0.5 rounded-lg bg-hover p-0.5">
+            {([['mail', 'Mail', Mail], ['calendar', 'Calendar', CalendarDays]] as const).map(([id, label, Icon]) => (
+              <button key={id} role="tab" aria-selected={mode === id} onClick={() => set({ mode: id })} className={cx('flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium', mode === id ? 'bg-panel shadow-[0_1px_2px_rgb(0_0_0/0.1)]' : 'text-text-2')}>
+                <Icon className="size-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
+          <Btn variant="primary" size="sm" onClick={() => void runCommand('compose')}>
+            <SquarePen className="size-3.5" /> New message
+          </Btn>
+          <div data-tauri-drag-region className="h-full flex-1" />
+          <label className="flex h-8 w-[clamp(180px,34vw,440px)] items-center gap-2 rounded-lg border border-border bg-panel px-2.5 focus-within:border-accent">
+            <Search className="size-3.5 shrink-0 text-text-3" />
+            <input
+              id="search"
+              value={query}
+              onChange={(e) => (set({ mode: 'mail' }), search(e.target.value))}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') (search(''), e.currentTarget.blur())
+                if (e.key === 'Enter' || e.key === 'ArrowDown') e.currentTarget.blur()
+              }}
+              placeholder="Search mail  (from: to: subject: has:attachment before: after:)"
+              aria-label="Search mail"
+              spellCheck={false}
+              className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-text-3"
+            />
+          </label>
+          <div data-tauri-drag-region className="h-full flex-1" />
+        </>
+      )}
       {update && update.state !== 'none' && (
         <Btn size="sm" variant="soft" title={update.note ?? undefined} onClick={() => (update.state === 'notify' ? set({ panel: 'settings', settingsTab: 'updates' }) : void attempt(() => api.updateApply()))}>
           {update.state === 'restart' ? 'Restart to update' : update.state === 'install' ? `Install ${update.version}` : `${update.version} available`}
         </Btn>
       )}
-      <IconBtn label="Settings" shortcut="Mod-," onClick={() => set({ panel: 'settings', settingsTab: 'general' })}>
-        <Settings2 className="size-4" />
-      </IconBtn>
+      {!welcome && (
+        <IconBtn label="Settings" shortcut="Mod-," onClick={() => set({ panel: 'settings', settingsTab: 'general' })}>
+          <Settings2 className="size-4" />
+        </IconBtn>
+      )}
       <div className="flex items-center gap-0.5">
         <IconBtn label="Minimise" tip={false} onClick={() => void getCurrentWindow().minimize()}>
           <Minus className="size-4" />
@@ -144,6 +153,8 @@ export function App() {
   const mode = useApp((s) => s.mode)
   const panel = useApp((s) => s.panel)
   const composing = useApp((s) => s.composing)
+  const firstRun = useApp((s) => !s.accounts.length)
+  const welcome = ready && firstRun && panel === 'add-account'
 
   useEffect(() => {
     startTheme()
@@ -164,21 +175,27 @@ export function App() {
   return (
     <TooltipProvider>
       <div className="flex h-full flex-col bg-bg text-[13px] text-text">
-        <TitleBar />
+        <TitleBar welcome={welcome} />
         <main className="flex min-h-0 flex-1">
-          <Sidebar />
-          {!ready ? null : mode === 'calendar' ? (
-            <CalendarView />
+          {welcome ? (
+            <AddAccount page />
           ) : (
             <>
-              <MessageList />
-              <Reader />
+              <Sidebar />
+              {!ready ? null : mode === 'calendar' ? (
+                <CalendarView />
+              ) : (
+                <>
+                  <MessageList />
+                  <Reader />
+                </>
+              )}
             </>
           )}
         </main>
       </div>
       {composing && <Composer initial={composing} />}
-      {panel === 'add-account' && <AddAccount />}
+      {panel === 'add-account' && !welcome && <AddAccount />}
       {panel === 'settings' && <SettingsDialog />}
       {panel === 'rules' && <Rules />}
       {panel === 'palette' && <Palette />}

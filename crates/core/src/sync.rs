@@ -35,13 +35,27 @@ impl async_imap::Authenticator for XOauth2 {
     }
 }
 
+/// A refused sign-in in words a person can act on: the libraries wrap the server's answer in their
+/// own notation.
+pub(crate) fn refusal(host: &str, reason: &str) -> Error {
+    let words = reason.split_once("info: Some(\"").and_then(|(_, r)| r.rsplit_once("\")")).map_or(reason, |(words, _)| words);
+    let says = |any: &[&str]| any.iter().any(|m| words.contains(m));
+    if says(&["Application-specific password required"]) {
+        Error::new(format!("{host} needs an app password, not your normal password"))
+    } else if says(&["AUTHENTICATIONFAILED", "Invalid credentials", "(535)", "LOGIN failed"]) {
+        Error::new(format!("{host} didn't accept that email address and password"))
+    } else {
+        Error::new(format!("Sign-in was refused by {host}: {words}"))
+    }
+}
+
 pub async fn login(account: &Account, secret: &Secret, pin: &mut Option<Vec<u8>>) -> Result<Session> {
     let stream = net::connect(&account.imap, pin).await?;
     let mut client = async_imap::Client::new(stream);
     if account.imap.security != crate::model::Security::Starttls {
         client.read_response().await?.ok_or_else(|| Error::new("The server closed the connection"))?;
     }
-    let refused = |e: async_imap::error::Error| Error::new(format!("Sign-in was refused by {}: {e}", account.imap.host));
+    let refused = |e: async_imap::error::Error| refusal(&account.imap.host, &e.to_string());
     let mut imap = match account.auth {
         Auth::Password => client.login(&account.username, &secret.0).await.map_err(|(e, _)| refused(e))?,
         Auth::Microsoft | Auth::Google => {
@@ -337,5 +351,20 @@ mod tests {
         assert_eq!(role("INBOX", "Inbox", &[]), "inbox");
         assert_eq!(role("[Gmail]/Bin", "Bin", &[NameAttribute::Trash]), "trash");
         assert_eq!(role("Sent Items", "Sent Items", &[]), "sent");
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::refusal;
+
+    #[test]
+    fn a_refused_sign_in_is_explained() {
+        let gmail = "no response: code: None, info: Some(\"[AUTHENTICATIONFAILED] Invalid credentials (Failure)\")";
+        assert_eq!(refusal("imap.gmail.com", gmail).0, "imap.gmail.com didn't accept that email address and password");
+        let normal = "no response: code: None, info: Some(\"[ALERT] Application-specific password required\")";
+        assert!(refusal("imap.gmail.com", normal).0.contains("needs an app password"));
+        let other = "no response: code: None, info: Some(\"IMAP access is disabled\")";
+        assert_eq!(refusal("x.example", other).0, "Sign-in was refused by x.example: IMAP access is disabled");
     }
 }

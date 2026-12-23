@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::model::{Account, Auth, Security};
-use crate::sync::Secret;
+use crate::sync::{self, Secret};
 use crate::{Error, Result, content, net};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -216,6 +216,10 @@ fn has_own_certificate(account: &Account) -> bool {
 }
 
 pub async fn check(account: &Account, secret: &Secret, pin: Option<&[u8]>) -> Result<()> {
+    sign_in(account, secret, pin).await.map_err(|e| if e.0.contains("(535)") { sync::refusal(&account.smtp.host, &e.0) } else { e })
+}
+
+async fn sign_in(account: &Account, secret: &Secret, pin: Option<&[u8]>) -> Result<()> {
     if has_own_certificate(account) {
         return local(account, secret, pin, None).await;
     }

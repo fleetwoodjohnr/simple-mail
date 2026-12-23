@@ -89,6 +89,14 @@ def inbox_of(user, password=None, folder="INBOX"):
 s = Session(app, shots)
 try:
     # ---------- add an account ----------
+    s.wait(button("Gmail"))
+    s.shot("00-welcome")
+    # A Gmail password that can't be an app password is pointed out before it is tried.
+    s.click(button("Gmail"))
+    s.type_into(field("App password"), "Summer2026!")
+    s.wait("//*[contains(text(), 'exactly 16 letters')]")
+    s.shot("00-gmail")
+    s.click(button("All providers"))
     s.click(button("Other"))
     s.type_into(field("Email address"), ME)
     s.type_into(field("Your name"), "Me Tester")
@@ -107,6 +115,15 @@ try:
     s.wait(row("Verify your account"))
     s.wait(row("Lunch on Friday?"))
     s.shot("02-inbox")
+
+    # With one account there, adding another is a dialog with the same steps.
+    s.click("//button[@aria-label='Add an account']")
+    s.wait("//*[@role='dialog']//button[@aria-label='Gmail']")
+    s.shot("02-add-another")
+    s.click("//*[@role='dialog']//button[@aria-label='Gmail']")
+    s.wait("//*[@role='dialog']//button[normalize-space()='All providers']")
+    s.shot("02-add-another-gmail")
+    s.click("//div[@role='dialog']//button[@aria-label='Close']")
 
     # ---------- a hostile message ----------
     s.click(row("Verify your account"))

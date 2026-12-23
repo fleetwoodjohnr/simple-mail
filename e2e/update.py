@@ -26,7 +26,7 @@ def says(text):
 
 
 def settings(s):
-    s.wait("//*[@role='tab']")
+    s.wait("//button[@aria-label='Gmail']")
     s.chord(CTRL, ",")
     s.click("//*[@role='dialog']//button[@role='tab'][normalize-space()='Updates']")
     s.wait(button("Check now"), 60)
