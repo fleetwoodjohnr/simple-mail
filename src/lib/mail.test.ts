@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Account, Body, Head } from './ipc'
-import { appPasswordNote, answer, failedChecks, fromMailto, misleading, recipients } from './mail'
+import { appPasswordNote, folderLabel, answer, failedChecks, fromMailto, misleading, recipients } from './mail'
 
 const account = { id: 1, email: 'me@x.com' } as Account
 const head = {
@@ -40,4 +40,9 @@ it('a Gmail app password is recognised, and another password is not', () => {
   expect(appPasswordNote('abcd efgh')?.state).toBe('typing')
   expect(appPasswordNote('Summer2026!')?.state).toBe('wrong')
   expect(appPasswordNote('')).toBeNull()
+})
+
+it('a typed folder name reads the way folders are listed', () => {
+  expect(folderLabel(' Work//Clients / ')).toBe('Work / Clients')
+  expect(folderLabel(' / ')).toBe('')
 })

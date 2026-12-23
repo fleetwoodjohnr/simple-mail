@@ -257,8 +257,13 @@ impl Store {
             };
             let folder = |name: &str| -> Result<Option<i64>> {
                 self.read(|c| {
-                    Ok(c.query_row("SELECT id FROM folders WHERE account_id = ?1 AND name = ?2", params![account, name], |r| r.get(0))
-                        .optional()?)
+                    // A rule may hold the server's name or the shown one ("Work.Clients" or "Work / Clients").
+                    Ok(c.query_row(
+                        "SELECT id FROM folders WHERE account_id = ?1 AND (name = ?2 OR label = ?2) ORDER BY name = ?2 DESC LIMIT 1",
+                        params![account, name],
+                        |r| r.get(0),
+                    )
+                    .optional()?)
                 })
             };
             for action in &actions {
@@ -309,8 +314,8 @@ impl Store {
         })
     }
 
-    /// Rules worth offering: a sender whose mail is handled the same way at least four times in
-    /// five (of five or more), or a mailing list that is never opened.
+    /// Rules worth offering: a sender whose mail is deleted or archived at least four times in five
+    /// (of five or more), mail that could be filed into a folder, or a mailing list never opened.
     pub fn suggestions(&self) -> Result<Vec<Suggestion>> {
         let ruled: Vec<String> = self
             .rules()?
@@ -318,30 +323,101 @@ impl Store {
             .flat_map(|r| r.conditions.iter().filter(|c| c.field == Field::From).map(|c| c.value.to_lowercase()))
             .collect();
         self.read(|c| {
-            let mut found: Vec<(String, String, String, Vec<Do>)> = Vec::new();
+            let mut found: Vec<Idea> = Vec::new();
             let mut s = c.prepare(
                 "SELECT from_addr, count(DISTINCT message_id),
                         count(DISTINCT CASE WHEN action = 'trash' AND unread THEN message_id END),
                         count(DISTINCT CASE WHEN action = 'archive' THEN message_id END)
-                 FROM history WHERE from_addr != '' GROUP BY from_addr HAVING count(DISTINCT message_id) >= 5",
+                 FROM history WHERE from_addr != '' GROUP BY from_addr HAVING count(DISTINCT message_id) >= 3",
             )?;
-            let senders = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?;
+            let senders =
+                s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?;
             for row in senders {
                 let (from, total, deleted, archived) = row?;
-                if deleted * 5 >= total * 4 {
-                    found.push((format!("delete:{from}"), from, format!("You deleted {deleted} of {total} messages without reading them."), vec![Do::Trash]));
-                } else if archived * 5 >= total * 4 {
-                    found.push((format!("archive:{from}"), from, format!("You archived {archived} of {total} messages."), vec![Do::Archive]));
+                if total >= 5 && deleted * 5 >= total * 4 {
+                    found.push((
+                        format!("delete:{from}"),
+                        from,
+                        format!("You deleted {deleted} of {total} messages without reading them."),
+                        vec![Do::Trash],
+                        None,
+                    ));
+                } else if total >= 5 && archived * 5 >= total * 4 {
+                    found.push((
+                        format!("archive:{from}"),
+                        from,
+                        format!("You archived {archived} of {total} messages."),
+                        vec![Do::Archive],
+                        None,
+                    ));
                 } else if let Some((folder, moved)) = c
                     .query_row(
-                        "SELECT folder, count(DISTINCT message_id) n FROM history WHERE from_addr = ?1 AND action = 'move' GROUP BY folder ORDER BY n DESC LIMIT 1",
+                        "SELECT f.label, count(DISTINCT h.message_id) n FROM history h JOIN folders f ON f.name = h.folder AND f.role = ''
+                         WHERE h.from_addr = ?1 AND h.action = 'move' GROUP BY f.label ORDER BY n DESC LIMIT 1",
                         [&from],
                         |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
                     )
                     .optional()?
                     && moved * 5 >= total * 4
                 {
-                    found.push((format!("move:{from}"), from, format!("You moved {moved} of {total} messages to {folder}."), vec![Do::Move { folder }]));
+                    found.push((
+                        format!("move:{from}"),
+                        from,
+                        format!("You moved {moved} of {total} messages to {folder}."),
+                        vec![Do::Move { folder }],
+                        None,
+                    ));
+                }
+            }
+            // Mail already in the person's folders, however it got there (webmail, another app).
+            let mut s = c.prepare(
+                "WITH s AS (
+                   SELECT lower(m.from_addr) addr, m.message_id, m.account_id, f.id folder, f.role, f.label
+                   FROM messages m JOIN folders f ON f.id = m.folder_id
+                   WHERE f.role IN ('', 'inbox', 'archive') AND m.from_addr != ''
+                     AND lower(m.from_addr) NOT IN (SELECT lower(data ->> 'email') FROM accounts)),
+                 per AS (
+                   SELECT addr, account_id, folder, label, count(DISTINCT message_id) n FROM s
+                   WHERE role = '' GROUP BY addr, folder HAVING n >= 3),
+                 tot AS (
+                   SELECT addr, account_id, count(DISTINCT message_id) total,
+                          count(DISTINCT CASE WHEN role = '' THEN message_id END) filed
+                   FROM s WHERE addr IN (SELECT addr FROM per) GROUP BY addr, account_id)
+                 SELECT per.addr, per.label, per.account_id, per.n FROM per JOIN tot USING (addr, account_id)
+                 WHERE per.n * 5 >= tot.filed * 4 AND per.n * 2 >= tot.total ORDER BY per.n DESC LIMIT 20",
+            )?;
+            for row in
+                s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?
+            {
+                let (from, folder, account, n) = row?;
+                if !found.iter().any(|f| f.1 == from) {
+                    let detail = format!("{n} messages from this sender are filed in {folder}.");
+                    found.push((format!("move:{from}"), from, detail, vec![Do::Move { folder }], Some(account)));
+                }
+            }
+            // A folder named after a sender: the way to fill a folder that was just made.
+            let inbox: Vec<(String, String, i64)> = c
+                .prepare(
+                    "SELECT lower(m.from_addr), max(m.from_name), m.account_id FROM messages m JOIN folders f ON f.id = m.folder_id
+                     WHERE f.role = 'inbox' AND m.from_addr != '' GROUP BY lower(m.from_addr), m.account_id
+                     ORDER BY count(*) DESC",
+                )?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut s = c.prepare("SELECT label, account_id FROM folders WHERE role = ''")?;
+            for row in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+                let (folder, account) = row?;
+                for (from, _, _) in inbox.iter().filter(|s| s.2 == account && named_after(&folder, &s.0, &s.1)) {
+                    if !found.iter().any(|f| &f.1 == from) {
+                        let detail = format!("The sender’s name matches your {folder} folder.");
+                        found.push((
+                            format!("move:{from}"),
+                            from.clone(),
+                            detail,
+                            vec![Do::Move { folder: folder.clone() }],
+                            Some(account),
+                        ));
+                    }
                 }
             }
             let mut s = c.prepare(
@@ -351,11 +427,17 @@ impl Store {
             for row in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
                 let (from, total) = row?;
                 if !found.iter().any(|f| f.1 == from) {
-                    found.push((format!("unread:{from}"), from, format!("None of {total} messages from this list have been opened."), vec![Do::Read, Do::Archive]));
+                    found.push((
+                        format!("unread:{from}"),
+                        from,
+                        format!("None of {total} messages from this list have been opened."),
+                        vec![Do::Read, Do::Archive],
+                        None,
+                    ));
                 }
             }
             let mut out = Vec::new();
-            for (key, from, detail, actions) in found {
+            for (key, from, detail, actions, account_id) in found {
                 let dismissed: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM dismissed WHERE key = ?1)", [&key], |r| r.get(0))?;
                 if dismissed || ruled.contains(&from) {
                     continue;
@@ -364,6 +446,7 @@ impl Store {
                     name: from.clone(),
                     conditions: vec![Condition { field: Field::From, test: Test::Is, value: from }],
                     actions,
+                    account_id,
                     ..Default::default()
                 };
                 out.push(Suggestion { key, detail, rule });
@@ -374,9 +457,28 @@ impl Store {
     }
 }
 
+/// A suggestion being put together: (key, sender, why, what to do, the account it is for).
+type Idea = (String, String, String, Vec<Do>, Option<i64>);
+
+/// Whether a folder's own name is a word of the sender's name or address (the ending, like
+/// "com", doesn't count).
+fn named_after(folder: &str, addr: &str, name: &str) -> bool {
+    let leaf = folder.rsplit(" / ").next().unwrap_or(folder).to_lowercase();
+    if leaf.chars().count() < 3 {
+        return false;
+    }
+    let addr = addr.rsplit_once('.').map_or(addr, |a| a.0);
+    let name = name.to_lowercase();
+    addr.split(|c: char| !c.is_alphanumeric())
+        .chain(name.split(|c: char| !c.is_alphanumeric()))
+        .any(|word| word == leaf || leaf.strip_suffix('s') == Some(word))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Account, Flags, Parsed, Security, Server};
+    use crate::store::Store;
 
     fn facts() -> Facts {
         Facts {
@@ -420,5 +522,75 @@ mod tests {
         rule.account_id = Some(2);
         assert!(!matches(&rule, &facts(), now));
         assert!(!matches(&Rule::default(), &facts(), now), "a rule without conditions matches nothing");
+    }
+
+    #[test]
+    fn folders_get_filing_suggestions_and_rules_fill_them() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::open(&dir.path().join("mail.db"), &"a".repeat(64)).expect("open");
+        let nowhere = Server { host: "127.0.0.1".into(), port: 1, security: Security::Plain };
+        let account = store
+            .add_account(&Account { email: "me@example.test".into(), imap: nowhere.clone(), smtp: nowhere, ..Default::default() })
+            .expect("account");
+        let folder = |name: &str, label: &str, role: &str| (name.to_string(), label.to_string(), role.to_string());
+        let folders = store
+            .set_folders(
+                account,
+                &[
+                    folder("INBOX", "Inbox", "inbox"),
+                    folder("Receipts", "Receipts", ""),
+                    folder("Work.GitHub", "Work / GitHub", ""),
+                    folder("Trips", "Trips", ""),
+                ],
+            )
+            .expect("folders");
+        let id = |name: &str| folders.iter().find(|f| f.1 == name).expect("folder").0;
+
+        let mut uid = 0;
+        let mut mail = |into: &str, from: &str, count: usize| {
+            let batch: Vec<_> = (0..count)
+                .map(|_| {
+                    uid += 1;
+                    let p = Parsed {
+                        message_id: format!("{uid}@x"),
+                        thread: format!("{uid}@x"),
+                        from_addr: from.into(),
+                        date: crate::now(),
+                        ..Default::default()
+                    };
+                    (uid, p, Flags { seen: true, ..Default::default() }, None)
+                })
+                .collect();
+            store.insert(account, id(into), &batch).expect("insert")
+        };
+        mail("Receipts", "billing@shop.test", 3);
+        mail("INBOX", "billing@shop.test", 2);
+        mail("INBOX", "notifications@github.test", 2);
+        // Mostly left in the inbox: not something to file.
+        mail("Trips", "friend@example.test", 3);
+        mail("INBOX", "friend@example.test", 10);
+
+        let ideas = store.suggestions().expect("suggestions");
+        let filed: Vec<(String, Do)> = ideas.iter().map(|i| (i.rule.conditions[0].value.clone(), i.rule.actions[0].clone())).collect();
+        assert_eq!(
+            filed,
+            [
+                ("billing@shop.test".to_string(), Do::Move { folder: "Receipts".into() }),
+                ("notifications@github.test".to_string(), Do::Move { folder: "Work / GitHub".into() }),
+            ]
+        );
+
+        // The shown name of a nested folder is enough for a rule to find it.
+        for idea in &ideas {
+            store.save_rule(&idea.rule).expect("save");
+            let inbox = store.matching(&idea.rule, &store.inbox_ids().expect("inbox")).expect("match");
+            store.run_rule(&idea.rule, &inbox).expect("run");
+        }
+        let count = |name: &str| store.uids(id(name)).expect("uids").len();
+        let waiting: i64 = store
+            .read(|c| Ok(c.query_row("SELECT count(*) FROM messages WHERE folder_id = ?1", [id("Work.GitHub")], |r| r.get(0))?))
+            .expect("count");
+        assert_eq!(waiting, 2, "moved into the nested folder");
+        assert_eq!(count("INBOX"), 10, "only the friend's mail stays");
     }
 }

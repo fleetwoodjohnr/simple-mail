@@ -147,6 +147,11 @@ pub async fn remove_account(state: State<'_, App>, id: i64) -> CmdResult<()> {
 }
 
 #[tauri::command]
+pub async fn create_folder(state: State<'_, App>, account: i64, name: String) -> CmdResult<()> {
+    Ok(state.engine.create_folder(account, &name).await?)
+}
+
+#[tauri::command]
 pub async fn folders(state: State<'_, App>) -> CmdResult<Vec<Folder>> {
     Ok(state.engine.folders()?)
 }

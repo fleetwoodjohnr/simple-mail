@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Lightbulb, Plus, Trash2, X } from 'lucide-react'
 import { api, type Condition, type Do, type Head, type Rule, type Suggestion, type Test } from '../lib/ipc'
 import { when } from '../lib/format'
+import { folderLabel } from '../lib/mail'
 import { Btn, IconBtn, Modal, Switch, inputCls } from '../ui'
 import { attempt, undo } from './actions'
 import { set, toast, useApp } from './store'
@@ -33,11 +34,24 @@ function Editor({ initial, onDone }: { initial: Rule; onDone: () => void }) {
   const names = [...new Set(folders.filter((f) => !f.role && (rule.account_id === null || f.account_id === rule.account_id)).map((f) => f.label))]
   const complete = rule.conditions.length > 0 && rule.actions.length > 0 && rule.conditions.every((c) => c.value.trim() || c.field === 'list' || c.field === 'attachment') && rule.actions.every((a) => !('folder' in a) || a.folder.trim())
 
-  const named = (): Rule => ({ ...rule, name: rule.name.trim() || describe(rule).slice(0, 60) })
+  // The folder a typed name refers to, if one of the rule's accounts has it.
+  const found = (typed: string) => {
+    const wanted = folderLabel(typed).toLowerCase()
+    return folders.find((f) => !f.role && (rule.account_id === null || f.account_id === rule.account_id) && (f.label.toLowerCase() === wanted || f.name === typed))
+  }
+  const tidied = (): Rule => ({ ...rule, actions: rule.actions.map((a) => ('folder' in a ? { ...a, folder: found(a.folder)?.label ?? folderLabel(a.folder) } : a)) })
+  const named = (): Rule => {
+    const r = tidied()
+    return { ...r, name: r.name.trim() || describe(r).slice(0, 60) }
+  }
   const save = () =>
     void attempt(async () => {
+      // A folder the rule names but no account has yet is made first.
+      const missing = new Set(rule.actions.flatMap((a) => ('folder' in a && !found(a.folder) ? [folderLabel(a.folder)] : [])))
+      for (const account of accounts.filter((a) => rule.account_id === null || a.id === rule.account_id))
+        for (const folder of missing) await api.createFolder(account.id, folder)
       const n = await api.saveRule(named(), existing)
-      toast(n ? `Rule saved and applied to ${n} messages` : 'Rule saved', n ? { label: 'Undo', run: undo } : undefined)
+      toast(n ? `Rule saved and applied to ${n === 1 ? '1 message' : `${n} messages`}` : 'Rule saved', n ? { label: 'Undo', run: undo } : undefined)
       onDone()
     })
 
@@ -79,7 +93,8 @@ function Editor({ initial, onDone }: { initial: Rule; onDone: () => void }) {
       <Btn size="sm" variant="ghost" onClick={() => change({ conditions: [...rule.conditions, { field: 'subject', test: 'contains', value: '' }] })}><Plus className="size-3.5" /> Condition</Btn>
       <div className="font-medium">Then</div>
       {rule.actions.map((a, i) => (
-        <div key={i} className="flex gap-2">
+        <div key={i}>
+        <div className="flex gap-2">
           <select
             aria-label="Action"
             value={a.kind}
@@ -98,6 +113,8 @@ function Editor({ initial, onDone }: { initial: Rule; onDone: () => void }) {
             </>
           )}
           <IconBtn label="Remove action" tip={false} disabled={rule.actions.length === 1} onClick={() => change({ actions: rule.actions.filter((_, j) => j !== i) })}><X className="size-3.5" /></IconBtn>
+        </div>
+        {'folder' in a && folderLabel(a.folder) && !found(a.folder) && <p className="mt-1 text-[11.5px] text-text-3">“{folderLabel(a.folder)}” is a new folder. It is created when you save.</p>}
         </div>
       ))}
       <Btn size="sm" variant="ghost" onClick={() => change({ actions: [...rule.actions, { kind: 'read' }] })}><Plus className="size-3.5" /> Action</Btn>

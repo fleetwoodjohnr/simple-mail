@@ -49,6 +49,7 @@ fn main() {
             commands::add_oauth_account,
             commands::update_account,
             commands::remove_account,
+            commands::create_folder,
             commands::folders,
             commands::list,
             commands::thread,

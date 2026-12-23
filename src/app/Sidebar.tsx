@@ -1,10 +1,12 @@
-import { Archive, Ban, Clock, File, Filter, Folder, Inbox, MailOpen, Plus, Send, SendHorizontal, Star, Trash2, TriangleAlert } from 'lucide-react'
+import { Archive, Ban, Clock, File, Filter, Folder, FolderPlus, Inbox, MailOpen, Plus, Send, SendHorizontal, Star, Trash2, TriangleAlert } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { useState } from 'react'
 import { CtxContent, CtxItem, CtxMenu, CtxTrigger, IconBtn, cx } from '../ui'
 import { show, act } from './actions'
 import { set, useApp } from './store'
 import { CalendarSidebar } from './CalendarView'
-import { api } from '../lib/ipc'
+import { api, type Account } from '../lib/ipc'
+import { NewFolder, filingRule } from './NewFolder'
 
 function Item({ icon: Icon, label, on, count, onClick, onDrop, color }: { icon?: LucideIcon; label: string; on: boolean; count?: number; onClick: () => void; onDrop?: (ids: number[]) => void; color?: string }) {
   return (
@@ -37,6 +39,7 @@ export function Sidebar() {
   const status = useApp((s) => s.status)
   const mode = useApp((s) => s.mode)
   const keyring = useApp((s) => s.keyring)
+  const [adding, setAdding] = useState<Account | null>(null)
 
   const unread = (role: string, of: number | null = null) => folders.filter((f) => f.role === role && (of === null || f.account_id === of)).reduce((n, f) => n + f.unread, 0)
   const on = (v: string, a: number | null = null) => view === v && account === a
@@ -74,22 +77,35 @@ export function Sidebar() {
               </div>
             </CtxTrigger>
             <CtxContent>
+              <CtxItem onSelect={() => setAdding(a)}>New folder…</CtxItem>
               <CtxItem onSelect={() => void api.refresh()}>Check for mail</CtxItem>
               <CtxItem onSelect={() => set({ panel: 'settings', settingsTab: 'accounts' })}>Account settings</CtxItem>
             </CtxContent>
           </CtxMenu>
           {status[a.id]?.state === 'error' && <p className="px-2.5 pb-1 text-[11.5px] leading-snug text-danger">{status[a.id]!.error}</p>}
-          {account === a.id &&
-            folders
-              .filter((f) => f.account_id === a.id && !['inbox', 'sent', 'drafts', 'trash', 'spam', 'archive', 'all'].includes(f.role))
-              .map((f) => (
-                <div key={f.id} className="pl-3">
-                  <Item icon={Folder} label={f.label} on={view === `folder:${f.id}`} count={f.unread} onClick={() => show(`folder:${f.id}`, a.id)} onDrop={(ids) => void act({ kind: 'move', folder: f.id }, ids)} />
-                </div>
-              ))}
+          {(account === a.id || accounts.length === 1) && (
+            <div className="flex flex-col pl-3">
+              {folders
+                .filter((f) => f.account_id === a.id && !['inbox', 'sent', 'drafts', 'trash', 'spam', 'archive', 'all'].includes(f.role))
+                .map((f) => (
+                  <CtxMenu key={f.id}>
+                    <CtxTrigger asChild>
+                      <div>
+                        <Item icon={Folder} label={f.label} on={view === `folder:${f.id}`} count={f.unread} onClick={() => show(`folder:${f.id}`, a.id)} onDrop={(ids) => void act({ kind: 'move', folder: f.id }, ids)} />
+                      </div>
+                    </CtxTrigger>
+                    <CtxContent>
+                      <CtxItem onSelect={() => set({ panel: 'rules', editing: filingRule(a.id, f.label) })}>File mail here with a rule…</CtxItem>
+                    </CtxContent>
+                  </CtxMenu>
+                ))}
+              <Item icon={FolderPlus} label="New folder" on={false} onClick={() => setAdding(a)} />
+            </div>
+          )}
         </div>
       ))}
 
+      {adding && <NewFolder account={adding} onClose={() => setAdding(null)} />}
       <div className="flex-1" />
       {!keyring && (
         <p className="mb-2 rounded-lg border border-border p-2 text-[11.5px] leading-snug text-text-2">

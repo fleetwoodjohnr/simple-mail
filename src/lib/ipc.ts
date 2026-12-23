@@ -78,6 +78,7 @@ export const api = {
   updateAccount: (id: number, name: string, color: string, signature: string) => invoke<void>('update_account', { id, name, color, signature }),
   removeAccount: (id: number) => invoke<void>('remove_account', { id }),
   folders: () => invoke<Folder[]>('folders'),
+  createFolder: (account: number, name: string) => invoke<void>('create_folder', { account, name }),
   list: (view: string, account: number | null, query: string, limit: number) => invoke<Row[]>('list', { view, account, query, limit }),
   thread: (id: number) => invoke<Head[]>('thread', { id }),
   message: (id: number, dark: boolean, images: boolean, proxy: string) => invoke<Message>('message', { id, dark, images, proxy }),

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2
+
+- Create folders, including folders inside folders (`Work/Clients`).
+- Rules suggested for filing: from mail already in your folders, from mail you move there, and
+  for a folder named after a sender.
+- A rule can name a new folder; it is created when the rule is saved.
+- Fixed: a rule naming a subfolder or a folder with accented letters did nothing.
+- Microsoft setup steps: a personal account first needs a free Azure account.
+
 ## 0.1.1
 
 - A welcome page for the first run, and a step-by-step screen for each mail provider.

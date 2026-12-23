@@ -12,6 +12,7 @@ const COMMANDS: &[&str] = &[
     "add_oauth_account",
     "update_account",
     "remove_account",
+    "create_folder",
     "folders",
     "list",
     "thread",

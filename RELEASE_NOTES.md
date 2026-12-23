@@ -1,4 +1,4 @@
-A new welcome page and step-by-step account setup, and clear messages when a sign-in is refused.
+Create your own folders, with suggested rules to file mail into them.
 
 **Before you start**
 - Gmail, iCloud, Yahoo, AOL, Fastmail and Zoho need an app password. Outlook and Microsoft 365 need

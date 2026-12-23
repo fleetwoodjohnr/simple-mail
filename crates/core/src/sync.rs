@@ -35,10 +35,15 @@ impl async_imap::Authenticator for XOauth2 {
     }
 }
 
+/// What the server said, without the library's wrapping around it.
+fn server_words(reason: &str) -> &str {
+    reason.split_once("info: Some(\"").and_then(|(_, r)| r.rsplit_once("\")")).map_or(reason, |(words, _)| words)
+}
+
 /// A refused sign-in in words a person can act on: the libraries wrap the server's answer in their
 /// own notation.
 pub(crate) fn refusal(host: &str, reason: &str) -> Error {
-    let words = reason.split_once("info: Some(\"").and_then(|(_, r)| r.rsplit_once("\")")).map_or(reason, |(words, _)| words);
+    let words = server_words(reason);
     let says = |any: &[&str]| any.iter().any(|m| words.contains(m));
     if says(&["Application-specific password required"]) {
         Error::new(format!("{host} needs an app password, not your normal password"))
@@ -168,6 +173,50 @@ pub async fn folders(session: &mut Session) -> Result<Vec<(String, String, Strin
         out.push((n.name().to_string(), label, r.to_string()));
     }
     Ok(out)
+}
+
+/// The other way: a typed name as the server stores it.
+fn encode_utf7(name: &str) -> String {
+    use base64::Engine as _;
+    let mut out = String::new();
+    let mut run: Vec<u8> = Vec::new();
+    // The space at the end flushes whatever non-ASCII run is still open, and is dropped again.
+    for c in name.chars().chain([' ']) {
+        if !matches!(c, ' '..='~') {
+            run.extend(c.encode_utf16(&mut [0; 2]).iter().flat_map(|u| u.to_be_bytes()));
+            continue;
+        }
+        if !run.is_empty() {
+            let coded = base64::engine::general_purpose::STANDARD_NO_PAD.encode(&run).replace('/', ",");
+            out.push_str(&format!("&{coded}-"));
+            run.clear();
+        }
+        out.push(c);
+        if c == '&' {
+            out.push('-');
+        }
+    }
+    out.pop();
+    out
+}
+
+/// Creates a folder. A "/" in the name nests it, whatever the server separates levels with.
+pub async fn create_folder(session: &mut Session, name: &str) -> Result<()> {
+    let parts: Vec<&str> = name.split('/').map(str::trim).filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() || name.chars().any(char::is_control) {
+        return Err(Error::new("Type a folder name"));
+    }
+    let names: Vec<_> = session.imap.list(Some(""), Some("*")).await?.try_collect().await?;
+    let separator = names.iter().find_map(|n| n.delimiter()).unwrap_or("/");
+    let full = encode_utf7(&parts.join(separator));
+    session
+        .imap
+        .create(&full)
+        .await
+        .map_err(|e| Error::new(format!("The server didn't create the folder: {}", server_words(&e.to_string()))))?;
+    // Some other mail apps only show subscribed folders.
+    let _ = session.imap.subscribe(&full).await;
+    Ok(())
 }
 
 /// `1:3,7,9:10` for a list of uids.
@@ -348,6 +397,8 @@ mod tests {
         assert_eq!(uid_set(&[9, 1, 2, 3, 7, 10, 2]), "1:3,7,9:10");
         assert_eq!(decode_utf7("Entw&APw-rfe &- Co"), "Entwürfe & Co");
         assert_eq!(decode_utf7("broken &xyz"), "broken &xyz");
+        assert_eq!(encode_utf7("Entwürfe & Co"), "Entw&APw-rfe &- Co");
+        assert_eq!(decode_utf7(&encode_utf7("Ünï 📁 ~end é")), "Ünï 📁 ~end é");
         assert_eq!(role("INBOX", "Inbox", &[]), "inbox");
         assert_eq!(role("[Gmail]/Bin", "Bin", &[NameAttribute::Trash]), "trash");
         assert_eq!(role("Sent Items", "Sent Items", &[]), "sent");

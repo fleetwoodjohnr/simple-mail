@@ -630,6 +630,16 @@ impl Engine {
 
     // ---------- reading ----------
 
+    /// Adds a folder on the server and shows it at once.
+    pub async fn create_folder(self: &Arc<Self>, account: i64, name: &str) -> Result<()> {
+        let mut session = self.connect(&self.store.account(account)?).await?;
+        sync::create_folder(&mut session, name).await?;
+        self.store.set_folders(account, &sync::folders(&mut session).await?)?;
+        self.changed();
+        self.wake(Some(account), true);
+        Ok(())
+    }
+
     pub fn folders(&self) -> Result<Vec<Folder>> {
         self.store.folders()
     }

@@ -116,3 +116,6 @@ export function appPasswordNote(typed: string): { state: 'typing' | 'ok' | 'wron
   if (/^[a-z]{1,15}$/i.test(value)) return { state: 'typing', text: `${value.length} of 16 letters` }
   return { state: 'wrong', text: 'An app password is exactly 16 letters. This looks like a different password.' }
 }
+
+/** A typed folder name as it will be listed: "Work/Clients" is a folder inside Work. */
+export const folderLabel = (typed: string) => typed.split('/').map((part) => part.trim()).filter(Boolean).join(' / ')
