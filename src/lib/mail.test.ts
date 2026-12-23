@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Account, Body, Head } from './ipc'
-import { appPasswordNote, folderLabel, answer, failedChecks, fromMailto, misleading, recipients } from './mail'
+import { appPasswordNote, arrange, filterQuery, NO_FILTER, folderLabel, answer, failedChecks, fromMailto, misleading, recipients } from './mail'
 
 const account = { id: 1, email: 'me@x.com' } as Account
 const head = {
@@ -46,3 +46,20 @@ it('a typed folder name reads the way folders are listed', () => {
   expect(folderLabel(' Work//Clients / ')).toBe('Work / Clients')
   expect(folderLabel(' / ')).toBe('')
 })
+
+it('a filter is written in search words', () => {
+  expect(filterQuery(NO_FILTER)).toBe('')
+  expect(filterQuery({ unread: true, starred: false, attach: true, tag: 'to pay' })).toBe('is:unread has:attachment tag:"to pay"')
+})
+
+it('grouping keeps each group together and in order', () => {
+  const now = new Date(2026, 11, 23, 12)
+  const at = (days: number) => now.getTime() / 1000 - days * 86_400
+  const row = (id: number, from: string, days: number, tags: string[] = []) => ({ id, from_addr: from, from_name: '', date: at(days), tags, nudge: false }) as never
+  const rows = [row(1, 'a@x', 0), row(2, 'b@x', 1, ['work']), row(3, 'a@x', 40, ['home'])]
+  const ids = (group: 'date' | 'sender' | 'tag') => arrange(rows, group, now).map((r) => r.id)
+  expect(ids('date')).toEqual([1, 2, 3])
+  expect(ids('sender')).toEqual([1, 3, 2])
+  expect(ids('tag')).toEqual([3, 2, 1])
+})
+

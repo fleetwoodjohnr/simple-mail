@@ -17,6 +17,7 @@ import { AddAccount } from './AddAccount'
 import { SettingsDialog } from './Settings'
 import { Rules } from './Rules'
 import { Palette, Shortcuts } from './Palette'
+import { Dialogs } from './Dialogs'
 
 defineCommands()
 
@@ -200,6 +201,7 @@ export function App() {
       {panel === 'rules' && <Rules />}
       {panel === 'palette' && <Palette />}
       {panel === 'shortcuts' && <Shortcuts />}
+      <Dialogs />
       <Toasts />
     </TooltipProvider>
   )

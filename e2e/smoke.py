@@ -82,6 +82,8 @@ def inbox_of(user, password=None, folder="INBOX"):
     out = []
     for number in box.search(None, "ALL")[1][0].split():
         out.append(email.message_from_bytes(box.fetch(number, "(BODY.PEEK[])")[1][0][1]))
+    # GreenMail can never delete a folder that someone left open when they logged out.
+    box.close()
     box.logout()
     return out
 
@@ -279,7 +281,77 @@ try:
     s.click("//nav//button[.//span[normalize-space()='People / Bob']]")
     s.wait(row("Lunch on Friday?"))
     s.shot("10-folders")
-    s.click("//nav//button[.//span[normalize-space()='Archive']]")
+
+    # ---------- renaming and deleting folders ----------
+    def context(xpath):
+        element = {"element-6066-11e4-a52e-4f735466cecf": s.wait(xpath)}
+        s.js("const r = arguments[0].getBoundingClientRect(); arguments[0].dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: r.x + 20, clientY: r.y + 10}))", element)
+
+    def folder(label):
+        return f"//nav//button[.//span[normalize-space()={label!r}]]"
+
+    def item(text):
+        return f"//*[@role='menuitem'][normalize-space()={text!r}]"
+
+    context(folder("People / Bob"))
+    s.click(item("Rename…"))
+    s.type_into(field("Folder name"), "People/Robert")
+    s.click(button("Rename"))
+    s.wait(folder("People / Robert"))
+    until("the renamed folder with its mail", lambda: any(m["Subject"] == "Lunch on Friday?" for m in inbox_of(ME, "secret", "People.Robert")), 60)
+    s.wait(row("Lunch on Friday?"))
+    context(folder("Ann"))
+    s.click(item("Delete…"))
+    s.shot("10-delete-folder")
+    s.click(button("Delete folder"))
+    gone(s, folder("Ann"))
+    until("the deleted folder's mail in Trash", lambda: any(m["Subject"] == "Invitation: Planning session" for m in inbox_of(ME, "secret", "Trash")), 60)
+    assert not inbox_of(ME, "secret", "Ann"), "the folder is still on the server"
+
+    # ---------- a rule that files and tags ----------
+    s.click("//nav//button[.//span[normalize-space()='Rules']]")
+    s.wait("//div[@role='dialog']//*[contains(., 'People / Robert')]")
+    assert s.els("//button[@role='switch' and @aria-checked='false']"), "the rule for the deleted folder is still on"
+    s.click(button("New rule"))
+    s.type_into("//input[@aria-label='Value']", "security")
+    choose(s, "//select[@aria-label='Action']", "move")
+    s.type_into("//input[@aria-label='Folder']", "Alerts")
+    s.click("//div[@role='dialog']//button[normalize-space()='Action']")
+    choose(s, "(//select[@aria-label='Action'])[2]", "tag")
+    s.type_into("//input[@aria-label='Tag']", "urgent")
+    s.shot("10-file-and-tag")
+    s.click(button("Save rule"))
+    s.click("//div[@role='dialog']//button[@aria-label='Close']")
+    s.click(folder("urgent"))
+    s.wait(row("Verify your account") + "//span[normalize-space()='urgent']")
+    s.click(folder("Alerts"))
+    s.wait(row("Verify your account"))
+
+    # ---------- tags, filters and groups ----------
+    s.click(folder("Archive"))
+    s.click(row("Invoice 4021"))
+    s.click(button("Tag"))
+    s.click(item("New tag…"))
+    s.type_into(field("Tag name"), "finance")
+    s.click(button("Create tag"))
+    s.wait(row("Invoice 4021") + "//span[normalize-space()='finance']")
+    choose(s, "//select[@aria-label='Filter by tag']", "finance")
+    gone(s, row("Weekly digest"))
+    s.wait(row("Invoice 4021"))
+    s.click(button("Clear"))
+    s.wait(row("Weekly digest"))
+    s.click(button("With attachments"))
+    gone(s, row("Weekly digest"))
+    s.wait(row("Invoice 4021"))
+    s.click(button("With attachments"))
+    choose(s, "//select[@aria-label='Group by']", "sender")
+    s.wait("//section[@aria-label='Messages']//h3[normalize-space()='News Weekly']")
+    s.shot("10-grouped")
+    choose(s, "//select[@aria-label='Group by']", "tag")
+    s.wait("//section[@aria-label='Messages']//h3[normalize-space()='finance']")
+    s.wait("//section[@aria-label='Messages']//h3[normalize-space()='No tag']")
+    s.shot("10-grouped-tags")
+    choose(s, "//select[@aria-label='Group by']", "none")
 
     # ---------- palette, settings, dark mode ----------
     s.click("//button[@role='tab'][normalize-space()='Mail']")
@@ -287,7 +359,7 @@ try:
     choose(s, "//select[@aria-label='Appearance']", "dark")
     s.shot("11-settings-dark")
     keys(s, ESCAPE)
-    s.click("//nav//button[.//span[normalize-space()='People / Bob']]")
+    s.click("//nav//button[.//span[normalize-space()='People / Robert']]")
     s.click(row("Lunch on Friday?"))
     time.sleep(1)
     s.shot("12-reader-dark")

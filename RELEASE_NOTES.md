@@ -1,4 +1,4 @@
-Create your own folders, with suggested rules to file mail into them.
+Rename and delete folders, tag mail by hand or by rule, and filter and group your lists.
 
 **Before you start**
 - Gmail, iCloud, Yahoo, AOL, Fastmail and Zoho need an app password. Outlook and Microsoft 365 need

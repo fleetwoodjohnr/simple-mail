@@ -1,10 +1,17 @@
 // What is on screen. The database in Rust is the truth; this is a view of it.
 import { create } from 'zustand'
-import type { Account, Calendar, Draft, Folder, Head, Outgoing, Rule, Row, Settings, UpdateStatus } from '../lib/ipc'
+import type { Account, Calendar, Draft, Folder, Tag, Head, Outgoing, Rule, Row, Settings, UpdateStatus } from '../lib/ipc'
+import { NO_FILTER, type Filter, type Group } from '../lib/mail'
 import type { ThemePref } from './theme'
 import type { AccentId } from './accents'
 
 export type Panel = null | 'add-account' | 'settings' | 'rules' | 'palette' | 'shortcuts'
+
+export type Dialog =
+  | { kind: 'new-folder'; account: Account }
+  | { kind: 'rename-folder' | 'delete-folder'; folder: Folder }
+  | { kind: 'new-tag'; ids?: number[] }
+  | { kind: 'rename-tag' | 'delete-tag'; tag: string }
 
 export interface Toast { id: number; text: string; action?: { label: string; run: () => unknown } }
 
@@ -16,6 +23,11 @@ export interface State {
   accounts: Account[]
   settings: Settings | null
   folders: Folder[]
+  tags: Tag[]
+  /** Narrows the list on screen; reset when another view is opened. */
+  filter: Filter
+  group: Group
+  dialog: Dialog | null
   calendars: Calendar[]
   /** `mail` or `calendar`. */
   mode: 'mail' | 'calendar'
@@ -46,7 +58,7 @@ export interface State {
 }
 
 export const useApp = create<State>(() => ({
-  ready: false, version: '', keyring: true, autostart: false, accounts: [], settings: null, folders: [], calendars: [],
+  ready: false, version: '', keyring: true, autostart: false, accounts: [], settings: null, folders: [], tags: [], filter: NO_FILTER, group: (localStorage.getItem('simple-mail-group') as Group | null) ?? 'none', dialog: null, calendars: [],
   mode: 'mail', view: 'inbox', account: null, query: '', rows: [], limit: 300, selected: [], cursor: null, open: null, thread: [],
   drafts: [], outbox: [], composing: null, panel: null, settingsTab: 'general', editing: null, status: {}, toasts: [],
   theme: 'system', accent: 'blue', update: null, calendarVersion: 0,

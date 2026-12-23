@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-tag-color"
+description = "Enables the set_tag_color command without any pre-configured scope."
+commands.allow = ["set_tag_color"]
+
+[[permission]]
+identifier = "deny-set-tag-color"
+description = "Denies the set_tag_color command without any pre-configured scope."
+commands.deny = ["set_tag_color"]

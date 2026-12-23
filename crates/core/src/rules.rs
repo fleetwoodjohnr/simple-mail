@@ -49,6 +49,9 @@ pub enum Do {
     Label {
         folder: String,
     },
+    Tag {
+        tag: String,
+    },
     Archive,
     Trash,
     Read,
@@ -270,6 +273,7 @@ impl Store {
                 let action = match action {
                     Do::Move { folder: f } => folder(f)?.map(|folder| Action::Move { folder }),
                     Do::Label { folder: f } => folder(f)?.map(|folder| Action::Label { folder }),
+                    Do::Tag { tag } => Some(Action::Tag { tag: tag.clone() }),
                     Do::Archive => Some(Action::Archive),
                     Do::Trash => Some(Action::Trash),
                     Do::Read => Some(Action::Read { on: true }),
@@ -305,6 +309,58 @@ impl Store {
             self.run_rule(&rule, &matched)?;
         }
         Ok(())
+    }
+
+    /// Keeps rules in step with folders that were renamed or deleted: (server name, shown name,
+    /// new shown name or `None` if it is gone). Returns how many rules had to be turned off.
+    pub fn rules_follow_folders(&self, account: i64, changes: &[(String, String, Option<String>)]) -> Result<usize> {
+        // A rule for every account stays as it is while another account has a folder so named.
+        let elsewhere: Vec<String> =
+            self.folders()?.into_iter().filter(|f| f.account_id != account).flat_map(|f| [f.name, f.label]).collect();
+        let mut off = 0;
+        for mut rule in self.rules()?.into_iter().filter(|r| r.account_id.is_none_or(|a| a == account)) {
+            let (mut changed, mut gone) = (false, false);
+            for action in &mut rule.actions {
+                let (Do::Move { folder } | Do::Label { folder }) = action else { continue };
+                if rule.account_id.is_none() && elsewhere.contains(folder) {
+                    continue;
+                }
+                match changes.iter().find(|c| *folder == c.0 || *folder == c.1) {
+                    Some((_, _, Some(label))) => (*folder, changed) = (label.clone(), true),
+                    Some((_, _, None)) => gone = true,
+                    None => {}
+                }
+            }
+            if gone && rule.enabled {
+                (rule.enabled, changed) = (false, true);
+                off += 1;
+            }
+            if changed {
+                self.save_rule(&rule)?;
+            }
+        }
+        Ok(off)
+    }
+
+    /// The same for a tag. A rule that only added a deleted tag is turned off.
+    pub(crate) fn rules_follow_tag(&self, old: &str, new: Option<&str>) -> Result<usize> {
+        let mut off = 0;
+        for mut rule in self.rules()? {
+            let names = |a: &Do| matches!(a, Do::Tag { tag } if tag.to_lowercase() == old.to_lowercase());
+            if !rule.actions.iter().any(names) {
+                continue;
+            }
+            match new {
+                Some(new) => rule.actions.iter_mut().filter(|a| names(a)).for_each(|a| *a = Do::Tag { tag: new.into() }),
+                None if rule.actions.iter().all(names) => {
+                    off += usize::from(rule.enabled);
+                    rule.enabled = false;
+                }
+                None => rule.actions.retain(|a| !names(a)),
+            }
+            self.save_rule(&rule)?;
+        }
+        Ok(off)
     }
 
     pub fn dismiss_suggestion(&self, key: &str) -> Result<()> {
@@ -592,5 +648,65 @@ mod tests {
             .expect("count");
         assert_eq!(waiting, 2, "moved into the nested folder");
         assert_eq!(count("INBOX"), 10, "only the friend's mail stays");
+    }
+
+    #[test]
+    fn rules_add_tags_that_filter_lists_and_follow_renames() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = Store::open(&dir.path().join("mail.db"), &"b".repeat(64)).expect("open");
+        let nowhere = Server { host: "127.0.0.1".into(), port: 1, security: Security::Plain };
+        let account = store
+            .add_account(&Account { email: "me@example.test".into(), imap: nowhere.clone(), smtp: nowhere, ..Default::default() })
+            .expect("account");
+        let folder = |name: &str, role: &str| (name.to_string(), name.to_string(), role.to_string());
+        let folders = store.set_folders(account, &[folder("INBOX", "inbox"), folder("Bills", "")]).expect("folders");
+        let batch: Vec<_> = ["power@x.test", "friend@x.test"]
+            .iter()
+            .enumerate()
+            .map(|(n, from)| {
+                let p = Parsed {
+                    message_id: format!("{n}@t"),
+                    thread: format!("{n}@t"),
+                    from_addr: (*from).into(),
+                    date: crate::now(),
+                    ..Default::default()
+                };
+                (n as u32 + 1, p, Flags { seen: true, ..Default::default() }, None)
+            })
+            .collect();
+        let new = store.insert(account, folders[0].0, &batch).expect("insert");
+
+        // One rule files and tags at once.
+        let rule = Rule {
+            conditions: vec![Condition { field: Field::From, test: Test::Is, value: "power@x.test".into() }],
+            actions: vec![Do::Move { folder: "Bills".into() }, Do::Tag { tag: "to pay".into() }],
+            ..Default::default()
+        };
+        store.save_rule(&rule).expect("save");
+        let undo = store.run_rule(&rule, &store.matching(&rule, &new).expect("match")).expect("run");
+        let listed = |view: &str, filter: &str| store.list(view, None, filter, 10).expect("list");
+        let bills = format!("folder:{}", folders[1].0);
+        assert_eq!(listed(&bills, "")[0].tags, ["to pay"]);
+        assert_eq!(listed("tag:to pay", "").len(), 1);
+        assert_eq!(listed("inbox", "tag:\"to pay\"").len(), 0);
+        assert_eq!(listed("inbox", "is:unread").len(), 0);
+        assert_eq!(listed("inbox", "").len(), 1);
+        assert_eq!(store.search("tag:\"to pay\"", None, 10).expect("search").len(), 1);
+        assert_eq!(listed("inbox", "tag:\"x' OR 1=1 --\"").len(), 0, "a filter is only ever a value");
+
+        store.undo(undo).expect("undo");
+        assert_eq!(listed("inbox", "").len(), 2);
+        assert!(listed("tag:to pay", "").is_empty(), "Undo takes the tag off too");
+
+        store.rename_tag("to pay", "Due").expect("rename tag");
+        assert_eq!(store.rules().expect("rules")[0].actions[1], Do::Tag { tag: "Due".into() });
+        let renamed = [("Bills".into(), "Bills".into(), Some("Money / Bills".into()))];
+        assert_eq!(store.rules_follow_folders(account, &renamed).expect("follow"), 0);
+        assert_eq!(store.rules().expect("rules")[0].actions[0], Do::Move { folder: "Money / Bills".into() });
+        let deleted = [("x".into(), "Money / Bills".into(), None)];
+        assert_eq!(store.rules_follow_folders(account, &deleted).expect("follow"), 1);
+        assert!(!store.rules().expect("rules")[0].enabled, "a rule filing into a deleted folder is off");
+        assert_eq!(store.delete_tag("due").expect("delete tag"), 0);
+        assert_eq!(store.rules().expect("rules")[0].actions.len(), 1);
     }
 }

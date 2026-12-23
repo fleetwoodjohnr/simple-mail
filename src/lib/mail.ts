@@ -1,5 +1,5 @@
 // The text rules of mail that the window decides itself.
-import type { Account, Draft, Head, Body } from './ipc'
+import type { Account, Draft, Head, Body, Row } from './ipc'
 
 export const emptyDraft = (account_id: number): Draft => ({
   id: null, account_id, to: '', cc: '', bcc: '', subject: '', html: '', text: '', attachments: [],
@@ -119,3 +119,33 @@ export function appPasswordNote(typed: string): { state: 'typing' | 'ok' | 'wron
 
 /** A typed folder name as it will be listed: "Work/Clients" is a folder inside Work. */
 export const folderLabel = (typed: string) => typed.split('/').map((part) => part.trim()).filter(Boolean).join(' / ')
+
+export interface Filter { unread: boolean; starred: boolean; attach: boolean; tag: string }
+export const NO_FILTER: Filter = { unread: false, starred: false, attach: false, tag: '' }
+/** A list filter in the search box's own words, which the database already understands. */
+export const filterQuery = (f: Filter) => [f.unread && 'is:unread', f.starred && 'is:starred', f.attach && 'has:attachment', f.tag && `tag:"${f.tag}"`].filter(Boolean).join(' ')
+
+export type Group = 'none' | 'date' | 'sender' | 'tag'
+
+/** The group a row is listed under: its heading, and where the group goes. */
+export function groupOf(row: Row, group: Group, now = new Date()): { name: string; rank: number | string } {
+  if (group === 'sender') return { name: row.from_name || row.from_addr, rank: row.from_addr.toLowerCase() }
+  // A conversation with several tags is listed once, under the first.
+  if (group === 'tag') return row.tags[0] ? { name: row.tags[0], rank: `0${row.tags[0].toLowerCase()}` } : { name: 'No tag', rank: '1' }
+  if (row.nudge) return { name: 'No reply yet', rank: 0 }
+  const day = (back: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - back).getTime() / 1000
+  const found = ([['Today', 0], ['Yesterday', 1], ['Last 7 days', 7], ['Last 30 days', 30]] as const).findIndex(([, back]) => row.date >= day(back))
+  const at = found < 0 ? 4 : found
+  return { name: ['Today', 'Yesterday', 'Last 7 days', 'Last 30 days', 'Older'][at], rank: at + 1 }
+}
+
+/** Puts each group's rows together, so moving through the list follows what is on screen. */
+export function arrange(rows: Row[], group: Group, now = new Date()): Row[] {
+  if (group === 'none') return rows
+  const ranks = rows.map((r) => groupOf(r, group, now).rank)
+  // Senders keep the order of their newest message.
+  const first = new Map<number | string, number>()
+  ranks.forEach((rank, i) => first.has(rank) || first.set(rank, i))
+  const key = (i: number) => (group === 'sender' ? first.get(ranks[i])! : ranks[i])
+  return rows.map((_, i) => i).sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a - b)).map((i) => rows[i])
+}

@@ -60,6 +60,12 @@ pub struct Folder {
 
 /// One conversation in a list.
 #[derive(Debug, Clone, Serialize)]
+pub struct Tag {
+    pub name: String,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct Row {
     /// The newest message of the conversation in this view.
     pub id: i64,
@@ -78,6 +84,7 @@ pub struct Row {
     pub answered: bool,
     /// Asked to be reminded and nobody replied.
     pub nudge: bool,
+    pub tags: Vec<String>,
 }
 
 /// A message parsed from the server, ready to store.

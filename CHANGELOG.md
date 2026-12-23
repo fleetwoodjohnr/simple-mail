@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3
+
+- Rename and delete folders. A deleted folder's mail moves to Trash (on Gmail it stays in All
+  Mail), and rules follow a rename or are turned off.
+- Tags: your own, coloured, added by hand or by rules. Kept on this computer.
+- Filter the inbox and any folder by unread, starred, attachment or tag.
+- Group the list by date, sender or tag.
+- "Label" in the message menu is now "Copy to", which is what it does.
+
 ## 0.1.2
 
 - Create folders, including folders inside folders (`Work/Clients`).

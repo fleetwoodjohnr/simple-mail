@@ -88,7 +88,7 @@ fn a_large_mailbox_stays_fast() {
 
     let store = timed("open the database", Duration::from_millis(500), || Store::open(&dir.join("mail.db"), &key).expect("reopen"));
     timed("folder list and counts", Duration::from_millis(200), || store.folders().expect("folders"));
-    let rows = timed("inbox list", Duration::from_millis(200), || store.list("inbox", None, 300).expect("list"));
+    let rows = timed("inbox list", Duration::from_millis(200), || store.list("inbox", None, "", 300).expect("list"));
     assert_eq!(rows.len(), 300);
     for query in ["pro", "project", "invoice budget", "from:person42 report", "number 99999"] {
         let found = timed(&format!("search {query:?}"), Duration::from_millis(50), || store.search(query, None, 100).expect("search"));

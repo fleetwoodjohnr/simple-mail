@@ -31,6 +31,7 @@ fn row(r: &SqlRow) -> rusqlite::Result<Row> {
         flagged: false,
         attach: false,
         answered: false,
+        tags: Vec::new(),
     })
 }
 
@@ -63,6 +64,13 @@ fn finish(c: &Connection, mut rows: Vec<Row>, limit: usize) -> Result<Vec<Row>> 
         (r.count, r.unread, r.flagged, r.attach, r.answered) =
             s.query_row(params![r.account_id, r.thread], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?, x.get(4)?)))?;
     }
+    let mut s = c.prepare_cached(
+        "SELECT DISTINCT t.tag FROM messages m JOIN tagged t ON t.message_id = m.message_id
+         WHERE m.account_id = ?1 AND m.thread = ?2 ORDER BY t.tag",
+    )?;
+    for r in &mut rows {
+        r.tags = s.query_map(params![r.account_id, r.thread], |x| x.get(0))?.collect::<rusqlite::Result<_>>()?;
+    }
     Ok(rows)
 }
 
@@ -74,15 +82,8 @@ fn folder_ids(c: &Connection, roles: &[&str], account: Option<i64>) -> Result<Ve
     Ok(all.into_iter().filter(|f| roles.contains(&f.1.as_str()) && account.is_none_or(|a| a == f.2)).map(|f| f.0).collect())
 }
 
-/// Words and operators typed in the search box, as a full-text expression plus SQL conditions.
-pub(crate) fn parse_query(query: &str) -> (String, Vec<String>) {
-    let mut words = Vec::new();
-    let mut filters = vec![];
-    let mut in_folder = false;
-    let quote = |text: &str| format!("\"{}\"*", text.replace('"', "\"\""));
-    let date = |text: &str| {
-        chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").ok().and_then(|d| d.and_hms_opt(0, 0, 0)).map(|d| d.and_utc().timestamp())
-    };
+/// The words of a query; quotes keep spaces inside one.
+fn tokens(query: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let (mut token, mut quoted) = (String::new(), false);
     for ch in query.chars() {
@@ -93,27 +94,50 @@ pub(crate) fn parse_query(query: &str) -> (String, Vec<String>) {
         }
     }
     tokens.push(token);
-    for t in tokens.iter().filter(|t| !t.is_empty()) {
+    tokens.retain(|t| !t.is_empty());
+    tokens
+}
+
+/// The SQL for an operator that narrows any list: `is:`, `has:`, `tag:`, `before:`, `after:`.
+fn condition(key: &str, value: &str) -> Option<String> {
+    let key = key.to_ascii_lowercase();
+    let date = || chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp());
+    Some(match key.as_str() {
+        "has" if value.starts_with("attach") => "m.attach = 1".into(),
+        "is" if value == "unread" => "m.seen = 0".into(),
+        "is" if value == "starred" => "m.flagged = 1".into(),
+        // Doubling the quote is all a string in SQLite needs.
+        "tag" if !value.contains('\0') => {
+            format!("m.message_id IN (SELECT message_id FROM tagged WHERE tag = '{}')", value.replace('\'', "''"))
+        }
+        "before" => format!("m.date < {}", date()?),
+        "after" => format!("m.date >= {}", date()?),
+        _ => return None,
+    })
+}
+
+/// Words and operators typed in the search box, as a full-text expression plus SQL conditions.
+pub(crate) fn parse_query(query: &str) -> (String, Vec<String>) {
+    let mut words = Vec::new();
+    let mut filters = vec![];
+    let mut in_folder = false;
+    let quote = |text: &str| format!("\"{}\"*", text.replace('"', "\"\""));
+    for t in &tokens(query) {
         let (key, value) = t.split_once(':').unwrap_or(("", t));
         let searchable = value.chars().any(char::is_alphanumeric);
         match key.to_ascii_lowercase().as_str() {
             "from" if searchable => words.push(format!("sender : {}", quote(value))),
             "to" if searchable => words.push(format!("recipients : {}", quote(value))),
             "subject" if searchable => words.push(format!("subject : {}", quote(value))),
-            "has" if value.starts_with("attach") => filters.push("m.attach = 1".into()),
-            "is" if value == "unread" => filters.push("m.seen = 0".into()),
-            "is" if value == "starred" => filters.push("m.flagged = 1".into()),
-            "before" | "after" => {
-                if let Some(when) = date(value) {
-                    filters.push(format!("m.date {} {when}", if key.eq_ignore_ascii_case("before") { "<" } else { ">=" }));
-                }
-            }
             "in" if ["inbox", "sent", "drafts", "trash", "spam", "archive", "all"].contains(&value) => {
                 in_folder = true;
                 filters.push(format!("m.folder_id IN (SELECT id FROM folders WHERE role = '{value}')"));
             }
-            _ if t.chars().any(char::is_alphanumeric) => words.push(quote(t)),
-            _ => {}
+            _ => match condition(key, value) {
+                Some(sql) => filters.push(sql),
+                None if t.chars().any(char::is_alphanumeric) => words.push(quote(t)),
+                None => {}
+            },
         }
     }
     if !in_folder {
@@ -140,6 +164,7 @@ pub struct Head {
     pub role: String,
     pub unsubscribe: String,
     pub auth: String,
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -164,6 +189,12 @@ pub enum Action {
     },
     Snooze {
         until: i64,
+    },
+    Tag {
+        tag: String,
+    },
+    Untag {
+        tag: String,
     },
     /// For good: only offered in Trash and Spam.
     Delete,
@@ -207,16 +238,19 @@ fn msg(r: &SqlRow) -> rusqlite::Result<Msg> {
 #[derive(Debug, Default)]
 pub struct Undo {
     rows: Vec<(Msg, Vec<i64>)>,
+    /// (Message-ID, tag, whether the action added it).
+    tags: Vec<(String, String, bool)>,
 }
 
 impl Undo {
     pub fn count(&self) -> usize {
-        self.rows.len()
+        self.rows.len() + self.tags.len()
     }
 
     /// Adds what was done afterwards, to be taken back together.
     pub fn and(&mut self, later: Undo) {
         self.rows.extend(later.rows);
+        self.tags.extend(later.tags);
     }
 }
 
@@ -297,11 +331,17 @@ fn remember(c: &Connection, m: &Msg, action: &str, folder: &str) -> Result<()> {
 
 impl Store {
     /// A page of conversations. `view` is `inbox`, `unread`, `starred`, `snoozed`, `sent`,
-    /// `drafts`, `trash`, `spam`, `archive` or `folder:<id>`.
-    pub fn list(&self, view: &str, account: Option<i64>, limit: usize) -> Result<Vec<Row>> {
+    /// `drafts`, `trash`, `spam`, `archive`, `folder:<id>` or `tag:<name>`. `filter` narrows it
+    /// with the search operators (`is:unread tag:work`).
+    pub fn list(&self, view: &str, account: Option<i64>, filter: &str, limit: usize) -> Result<Vec<Row>> {
+        let narrow: String = tokens(filter)
+            .iter()
+            .filter_map(|t| t.split_once(':').and_then(|(k, v)| condition(k, v)))
+            .map(|sql| format!(" AND {sql}"))
+            .collect();
         self.read(|c| {
             let now = now();
-            let of_account = account.map_or(String::new(), |a| format!(" AND m.account_id = {a}"));
+            let of_account = account.map_or(String::new(), |a| format!(" AND m.account_id = {a}")) + &narrow;
             let mut rows = Vec::new();
             match view {
                 "starred" => conversations(
@@ -321,6 +361,19 @@ impl Store {
                     limit,
                     &mut rows,
                 )?,
+                tag if tag.starts_with("tag:") => {
+                    let tagged = condition("tag", &tag["tag:".len()..]).ok_or_else(|| Error::new("Unknown tag"))?;
+                    conversations(
+                        c,
+                        &format!(
+                            "SELECT {COLUMNS} FROM messages m WHERE {tagged}{of_account}
+                              AND m.folder_id NOT IN (SELECT id FROM folders WHERE role IN ('trash', 'spam')) ORDER BY m.id DESC"
+                        ),
+                        &[],
+                        limit,
+                        &mut rows,
+                    )?
+                }
                 _ => {
                     let folders = match view.strip_prefix("folder:") {
                         Some(id) => vec![id.parse().map_err(|_| Error::new("Unknown folder"))?],
@@ -342,7 +395,7 @@ impl Store {
                         conversations(
                             c,
                             &format!(
-                                "SELECT {COLUMNS} FROM messages m WHERE m.folder_id = ?1 AND m.snoozed <= ?2{unread} ORDER BY m.id DESC"
+                                "SELECT {COLUMNS} FROM messages m WHERE m.folder_id = ?1 AND m.snoozed <= ?2{unread}{narrow} ORDER BY m.id DESC"
                             ),
                             &[&folder, &now],
                             limit,
@@ -394,7 +447,8 @@ impl Store {
         self.read(|c| {
             let mut s = c.prepare_cached(
                 "SELECT m.id, m.account_id, m.from_name, m.from_addr, m.recipients, m.cc, m.date, m.subject, m.snippet,
-                        m.message_id, m.seen = 0, m.flagged, m.attach, f.role, m.unsubscribe, m.auth
+                        m.message_id, m.seen = 0, m.flagged, m.attach, f.role, m.unsubscribe, m.auth,
+                        (SELECT group_concat(tag, char(10)) FROM tagged t WHERE t.message_id = m.message_id)
                  FROM messages a JOIN messages m ON m.account_id = a.account_id AND m.thread = a.thread
                  JOIN folders f ON f.id = m.folder_id WHERE a.id = ?1
                  ORDER BY m.id = ?1 DESC, f.role = 'inbox' DESC, f.role = 'all'",
@@ -418,6 +472,7 @@ impl Store {
                         role: r.get(13)?,
                         unsubscribe: r.get(14)?,
                         auth: r.get(15)?,
+                        tags: r.get::<_, Option<String>>(16)?.map_or_else(Vec::new, |t| t.lines().map(str::to_string).collect()),
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -456,11 +511,27 @@ impl Store {
                     Action::Archive => all.into_iter().filter(|m| m.role == "inbox").collect(),
                     Action::Inbox => all.into_iter().filter(|m| m.folder == rep.folder).collect(),
                     Action::Label { .. } => vec![rep.clone()],
+                    // A tag belongs to the whole conversation, wherever its messages are.
+                    Action::Tag { .. } | Action::Untag { .. } => all,
                     _ => all.into_iter().filter(|m| m.folder == rep.folder).collect(),
                 };
                 for m in targets {
                     let mut ops = Vec::new();
+                    if let Action::Tag { tag } | Action::Untag { tag } = action {
+                        let add = matches!(action, Action::Tag { .. });
+                        let tag = super::tags::ensure(c, tag)?;
+                        let sql = if add {
+                            "INSERT OR IGNORE INTO tagged VALUES (?1, ?2)"
+                        } else {
+                            "DELETE FROM tagged WHERE message_id = ?1 AND tag = ?2"
+                        };
+                        if c.execute(sql, params![m.message_id, tag])? > 0 {
+                            undo.tags.push((m.message_id.clone(), tag, add));
+                        }
+                        continue;
+                    }
                     match action {
+                        Action::Tag { .. } | Action::Untag { .. } => {}
                         Action::Read { on } => ops.extend(set_flag(c, &m, "seen", "\\Seen", *on, after)?),
                         Action::Star { on } => ops.extend(set_flag(c, &m, "flagged", "\\Flagged", *on, after)?),
                         Action::Snooze { until } => {
@@ -515,6 +586,14 @@ impl Store {
 
     pub fn undo(&self, undo: Undo) -> Result<()> {
         self.write(|c| {
+            for (message_id, tag, added) in undo.tags.iter().rev() {
+                let sql = if *added {
+                    "DELETE FROM tagged WHERE message_id = ?1 AND tag = ?2"
+                } else {
+                    "INSERT OR IGNORE INTO tagged SELECT ?1, name FROM tags WHERE name = ?2"
+                };
+                c.execute(sql, params![message_id, tag])?;
+            }
             // Last done, first taken back.
             for (before, ops) in undo.rows.into_iter().rev() {
                 let mut cancelled = 0;

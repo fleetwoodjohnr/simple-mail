@@ -4,20 +4,20 @@ import { api, type Condition, type Do, type Head, type Rule, type Suggestion, ty
 import { when } from '../lib/format'
 import { folderLabel } from '../lib/mail'
 import { Btn, IconBtn, Modal, Switch, inputCls } from '../ui'
-import { attempt, undo } from './actions'
+import { attempt, reloadAll, undo } from './actions'
 import { set, toast, useApp } from './store'
 
 const FIELDS = [['from', 'From'], ['to', 'To or Cc'], ['subject', 'Subject'], ['body', 'Message text'], ['list', 'Mailing list'], ['attachment', 'Attachment name'], ['size', 'Size (kB)'], ['age', 'Age (days)']] as const
 const TEXT_TESTS: [Test, string][] = [['contains', 'contains'], ['lacks', 'does not contain'], ['is', 'is exactly'], ['ends', 'ends with']]
 const NUMBER_TESTS: [Test, string][] = [['over', 'is over'], ['under', 'is under']]
 const numeric = (field: string) => field === 'size' || field === 'age'
-const ACTIONS = [['archive', 'Archive'], ['move', 'Move to folder'], ['label', 'Copy to folder'], ['trash', 'Move to Trash'], ['read', 'Mark as read'], ['star', 'Star'], ['silence', 'Don’t notify']] as const
+const ACTIONS = [['archive', 'Archive'], ['move', 'Move to folder'], ['label', 'Copy to folder'], ['tag', 'Add tag'], ['trash', 'Move to Trash'], ['read', 'Mark as read'], ['star', 'Star'], ['silence', 'Don’t notify']] as const
 
 const fresh = (): Rule => ({ id: 0, name: '', enabled: true, account_id: null, all: true, conditions: [{ field: 'from', test: 'contains', value: '' }], actions: [{ kind: 'archive' }] })
 
 const describe = (r: Rule) =>
   `If ${r.conditions.map((c) => `${FIELDS.find((f) => f[0] === c.field)?.[1].toLowerCase()} ${[...TEXT_TESTS, ...NUMBER_TESTS].find((t) => t[0] === c.test)?.[1]} “${c.value}”`).join(r.all ? ' and ' : ' or ')}: ${r.actions
-    .map((a) => `${ACTIONS.find((x) => x[0] === a.kind)?.[1].toLowerCase()}${'folder' in a ? ` ${a.folder}` : ''}`)
+    .map((a) => `${ACTIONS.find((x) => x[0] === a.kind)?.[1].toLowerCase()}${'folder' in a ? ` ${a.folder}` : 'tag' in a ? ` ${a.tag}` : ''}`)
     .join(', ')}`
 
 const select = 'h-8 rounded-lg border border-border bg-panel px-2'
@@ -25,6 +25,7 @@ const select = 'h-8 rounded-lg border border-border bg-panel px-2'
 function Editor({ initial, onDone }: { initial: Rule; onDone: () => void }) {
   const accounts = useApp((s) => s.accounts)
   const folders = useApp((s) => s.folders)
+  const tags = useApp((s) => s.tags)
   const [rule, setRule] = useState(initial)
   const [existing, setExisting] = useState(true)
   const [preview, setPreview] = useState<[number, Head[]] | null>(null)
@@ -32,7 +33,7 @@ function Editor({ initial, onDone }: { initial: Rule; onDone: () => void }) {
   const condition = (i: number, part: Partial<Condition>) => change({ conditions: rule.conditions.map((c, j) => (j === i ? { ...c, ...part } : c)) })
   const action = (i: number, next: Do) => change({ actions: rule.actions.map((a, j) => (j === i ? next : a)) })
   const names = [...new Set(folders.filter((f) => !f.role && (rule.account_id === null || f.account_id === rule.account_id)).map((f) => f.label))]
-  const complete = rule.conditions.length > 0 && rule.actions.length > 0 && rule.conditions.every((c) => c.value.trim() || c.field === 'list' || c.field === 'attachment') && rule.actions.every((a) => !('folder' in a) || a.folder.trim())
+  const complete = rule.conditions.length > 0 && rule.actions.length > 0 && rule.conditions.every((c) => c.value.trim() || c.field === 'list' || c.field === 'attachment') && rule.actions.every((a) => (!('folder' in a) || a.folder.trim()) && (!('tag' in a) || a.tag.trim()))
 
   // The folder a typed name refers to, if one of the rule's accounts has it.
   const found = (typed: string) => {
@@ -50,7 +51,10 @@ function Editor({ initial, onDone }: { initial: Rule; onDone: () => void }) {
       const missing = new Set(rule.actions.flatMap((a) => ('folder' in a && !found(a.folder) ? [folderLabel(a.folder)] : [])))
       for (const account of accounts.filter((a) => rule.account_id === null || a.id === rule.account_id))
         for (const folder of missing) await api.createFolder(account.id, folder)
+      // So that a new tag is in the sidebar even before any mail has it.
+      for (const a of rule.actions) if ('tag' in a) await api.createTag(a.tag)
       const n = await api.saveRule(named(), existing)
+      await reloadAll()
       toast(n ? `Rule saved and applied to ${n === 1 ? '1 message' : `${n} messages`}` : 'Rule saved', n ? { label: 'Undo', run: undo } : undefined)
       onDone()
     })
@@ -100,12 +104,18 @@ function Editor({ initial, onDone }: { initial: Rule; onDone: () => void }) {
             value={a.kind}
             onChange={(e) => {
               const kind = e.target.value as Do['kind']
-              action(i, kind === 'move' || kind === 'label' ? { kind, folder: '' } : { kind })
+              action(i, kind === 'move' || kind === 'label' ? { kind, folder: '' } : kind === 'tag' ? { kind, tag: '' } : { kind })
             }}
             className={select}
           >
             {ACTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
+          {'tag' in a && (
+            <>
+              <input aria-label="Tag" list="rule-tags" placeholder="Tag name" value={a.tag} onChange={(e) => action(i, { kind: 'tag', tag: e.target.value })} className={inputCls} />
+              <datalist id="rule-tags">{tags.map((t) => <option key={t.name} value={t.name} />)}</datalist>
+            </>
+          )}
           {'folder' in a && (
             <>
               <input aria-label="Folder" list="rule-folders" placeholder="Folder name" value={a.folder} onChange={(e) => action(i, { kind: a.kind, folder: e.target.value })} className={inputCls} />

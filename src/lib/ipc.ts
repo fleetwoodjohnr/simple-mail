@@ -6,15 +6,16 @@ export interface Account {
   id: number; email: string; name: string; provider: string; color: string; signature: string
   username: string; auth: 'password' | 'microsoft' | 'google'; imap: Server; smtp: Server; saves_sent: boolean
 }
+export interface Tag { name: string; color: string }
 export interface Folder { id: number; account_id: number; name: string; label: string; role: string; unread: number }
 export interface Row {
   id: number; account_id: number; thread: string; subject: string; from_name: string; from_addr: string; recipients: string
-  date: number; snippet: string; count: number; unread: boolean; flagged: boolean; attach: boolean; answered: boolean; nudge: boolean
+  date: number; snippet: string; count: number; unread: boolean; flagged: boolean; attach: boolean; answered: boolean; nudge: boolean; tags: string[]
 }
 export interface Head {
   id: number; account_id: number; from_name: string; from_addr: string; recipients: string; cc: string; date: number
   subject: string; snippet: string; message_id: string; unread: boolean; flagged: boolean; attach: boolean; role: string
-  unsubscribe: string; auth: string
+  unsubscribe: string; auth: string; tags: string[]
 }
 export interface Attachment { index: number; name: string; mime: string; size: number; risky: boolean }
 export interface Body {
@@ -31,6 +32,7 @@ export type Action =
   | { kind: 'archive' | 'trash' | 'spam' | 'inbox' | 'delete' }
   | { kind: 'move' | 'label'; folder: number }
   | { kind: 'snooze'; until: number }
+  | { kind: 'tag' | 'untag'; tag: string }
 export interface Attach { name: string; mime: string; data: string }
 export interface Draft {
   id: number | null; account_id: number; to: string; cc: string; bcc: string; subject: string; html: string; text: string
@@ -41,7 +43,7 @@ export interface Outgoing { id: number; to: string; subject: string; send_at: nu
 export type Field = 'from' | 'to' | 'subject' | 'body' | 'list' | 'attachment' | 'size' | 'age'
 export type Test = 'contains' | 'lacks' | 'is' | 'ends' | 'over' | 'under'
 export interface Condition { field: Field; test: Test; value: string }
-export type Do = { kind: 'move' | 'label'; folder: string } | { kind: 'archive' | 'trash' | 'read' | 'star' | 'silence' }
+export type Do = { kind: 'move' | 'label'; folder: string } | { kind: 'tag'; tag: string } | { kind: 'archive' | 'trash' | 'read' | 'star' | 'silence' }
 export interface Rule { id: number; name: string; enabled: boolean; account_id: number | null; all: boolean; conditions: Condition[]; actions: Do[] }
 export interface Suggestion { key: string; detail: string; rule: Rule }
 export interface Template { name: string; body: string }
@@ -78,8 +80,15 @@ export const api = {
   updateAccount: (id: number, name: string, color: string, signature: string) => invoke<void>('update_account', { id, name, color, signature }),
   removeAccount: (id: number) => invoke<void>('remove_account', { id }),
   folders: () => invoke<Folder[]>('folders'),
+  renameFolder: (id: number, name: string) => invoke<void>('rename_folder', { id, name }),
+  deleteFolder: (id: number) => invoke<number>('delete_folder', { id }),
+  tags: () => invoke<Tag[]>('tags'),
+  createTag: (name: string) => invoke<string>('create_tag', { name }),
+  setTagColor: (name: string, color: string) => invoke<void>('set_tag_color', { name, color }),
+  renameTag: (name: string, to: string) => invoke<void>('rename_tag', { name, to }),
+  deleteTag: (name: string) => invoke<number>('delete_tag', { name }),
   createFolder: (account: number, name: string) => invoke<void>('create_folder', { account, name }),
-  list: (view: string, account: number | null, query: string, limit: number) => invoke<Row[]>('list', { view, account, query, limit }),
+  list: (view: string, account: number | null, query: string, filter: string, limit: number) => invoke<Row[]>('list', { view, account, query, filter, limit }),
   thread: (id: number) => invoke<Head[]>('thread', { id }),
   message: (id: number, dark: boolean, images: boolean, proxy: string) => invoke<Message>('message', { id, dark, images, proxy }),
   saveAttachment: (id: number, index: number) => invoke<string>('save_attachment', { id, index }),

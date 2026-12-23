@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Archive, Ban, CalendarDays, Clock, Download, FolderInput, Forward, Mail, Reply, ReplyAll, ShieldAlert, Star, Trash2 } from 'lucide-react'
+import { Archive, Ban, CalendarDays, Clock, Download, FolderInput, Forward, Mail, Reply, ReplyAll, ShieldAlert, Star, Tag, Trash2 } from 'lucide-react'
 import { api, errorMessage, type Head, type Message } from '../lib/ipc'
 import { clock, fullDate, initials, size, when } from '../lib/format'
 import { failedChecks, misleading } from '../lib/mail'
@@ -7,6 +7,7 @@ import { Btn, CtxContent, CtxMenu, CtxTrigger, IconBtn, Menu, MenuContent, MenuI
 import { act, attempt, composeLink, imageProxy, isDark, reply } from './actions'
 import { handleKeydown } from './commands'
 import { MoveItems, snoozes } from './MessageList'
+import { TagChip, TagItems } from './Tags'
 import { set, toast, useApp } from './store'
 
 /**
@@ -235,6 +236,7 @@ export function Reader() {
       </section>
     )
   const ids = () => [open]
+  const tags = [...new Set(thread.flatMap((h) => h.tags))].sort()
   const bin = view === 'trash' || view === 'spam'
   return (
     <section aria-label="Reader" className="flex min-w-0 flex-1 flex-col bg-workspace">
@@ -259,12 +261,23 @@ export function Reader() {
           </CtxTrigger>
           <CtxContent><MoveItems ids={ids} kind="move" /></CtxContent>
         </CtxMenu>
+        <Menu>
+          <MenuTrigger asChild><IconBtn label="Tag"><Tag className="size-4" /></IconBtn></MenuTrigger>
+          <MenuContent>
+            <TagItems ids={ids} has={(t) => tags.includes(t)} Item={MenuItem} />
+          </MenuContent>
+        </Menu>
         <IconBtn label={flagged ? 'Remove star' : 'Star'} shortcut="s" onClick={() => void act({ kind: 'star', on: !flagged }, ids())}>
           <Star className={cx('size-4', flagged && 'fill-warn text-warn')} />
         </IconBtn>
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
         <h1 className="px-1 text-[18px] font-semibold tracking-[-0.01em] select-text">{last.subject || '(no subject)'}</h1>
+        {tags.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 px-1">
+            {tags.map((t) => <TagChip key={t} name={t} onRemove={() => void act({ kind: 'untag', tag: t }, ids())} />)}
+          </div>
+        )}
         {thread.map((head, i) => (
           <MessageCard key={head.id} head={head} initiallyOpen={i === thread.length - 1 || head.unread} />
         ))}

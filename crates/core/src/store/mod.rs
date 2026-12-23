@@ -2,6 +2,7 @@
 //! brought up to date afterwards.
 
 mod list;
+mod tags;
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -81,13 +82,16 @@ impl Store {
         let mut write = connect(path, key)?;
         let version: i64 = write.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         match version {
-            0 => {
+            0 | 1 => {
                 let t = write.transaction()?;
-                t.execute_batch(include_str!("schema.sql"))?;
-                t.execute_batch("PRAGMA user_version = 1")?;
+                if version == 0 {
+                    t.execute_batch(include_str!("schema.sql"))?;
+                }
+                t.execute_batch(include_str!("tags.sql"))?;
+                t.execute_batch("PRAGMA user_version = 2")?;
                 t.commit()?;
             }
-            1 => {}
+            2 => {}
             _ => return Err(Error::new("This mail database was made by a newer version of Simple Mail")),
         }
         Ok(Store { read: Mutex::new(connect(path, key)?), write: Mutex::new(write) })
@@ -197,6 +201,25 @@ impl Store {
                 out.push((id, name.clone(), role.clone()));
             }
             Ok(out)
+        })
+    }
+
+    /// Carries renamed folders over in place, so their mail isn't downloaded again.
+    pub fn rename_folders(&self, renames: &[(i64, String)]) -> Result<()> {
+        self.write(|c| {
+            for (id, name) in renames {
+                c.execute("UPDATE history SET folder = ?2 WHERE folder = (SELECT name FROM folders WHERE id = ?1)", params![id, name])?;
+                c.execute("UPDATE folders SET name = ?2 WHERE id = ?1", params![id, name])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Makes changes still waiting for Undo go to the server now.
+    pub fn hurry_ops(&self, account: i64) -> Result<()> {
+        self.write(|c| {
+            c.execute("UPDATE ops SET after = 0 WHERE account_id = ?1", [account])?;
+            Ok(())
         })
     }
 

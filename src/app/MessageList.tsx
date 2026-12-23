@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, Clock, Mail, MailOpen, Paperclip, Reply, Star, Trash2 } from 'lucide-react'
 import { api, type Row } from '../lib/ipc'
 import { fullDate, when } from '../lib/format'
+import { NO_FILTER, filterQuery, groupOf, type Group } from '../lib/mail'
 import { Btn, CtxContent, CtxItem, CtxMenu, CtxSep, CtxSub, CtxTrigger, IconBtn, cx } from '../ui'
-import { act, attempt, compose, nextMonday, openRow, reload, morning } from './actions'
+import { act, attempt, compose, nextMonday, openRow, reload, morning, setFilter, setGroup } from './actions'
+import { TagChip, TagItems } from './Tags'
 import { get, set, useApp } from './store'
 
 const HEIGHT = 68
+const HEADING = 28
 
 export const snoozes = () => [
   { label: 'Later today (3 hours)', until: Math.floor(Date.now() / 1000) + 3 * 3600 },
@@ -53,7 +56,8 @@ function RowMenu({ row }: { row: Row }) {
         ))}
       </CtxSub>
       <CtxSub label="Move to"><MoveItems ids={ids} kind="move" /></CtxSub>
-      <CtxSub label="Label"><MoveItems ids={ids} kind="label" /></CtxSub>
+      <CtxSub label="Copy to"><MoveItems ids={ids} kind="label" /></CtxSub>
+      <CtxSub label="Tag"><TagItems ids={ids} has={(t) => row.tags.includes(t)} Item={CtxItem} /></CtxSub>
       <CtxSep />
       <CtxItem
         onSelect={() =>
@@ -118,7 +122,10 @@ function RowView({ row, top, color, narrowed }: { row: Row; top: number; color?:
               {row.nudge && <span className="mr-1.5 rounded bg-warn/15 px-1 text-[11px] font-semibold text-warn">No reply yet</span>}
               {row.subject || '(no subject)'}
             </div>
-            <div className="truncate text-[12px] text-text-3">{row.snippet}</div>
+            <div className="flex items-center gap-1">
+              {row.tags.slice(0, 2).map((t) => <TagChip key={t} name={t} />)}
+              <span className="truncate text-[12px] text-text-3">{row.snippet}</span>
+            </div>
           </div>
           <div className="absolute right-2 top-1 hidden gap-0.5 rounded-md bg-elev shadow-sm group-hover:flex" onClick={(e) => e.stopPropagation()}>
             <IconBtn label="Archive" size="sm" onClick={() => void act({ kind: 'archive' }, [row.id])}><Archive className="size-3.5" /></IconBtn>
@@ -168,6 +175,34 @@ function LocalList() {
   )
 }
 
+function Filters() {
+  const filter = useApp((s) => s.filter)
+  const group = useApp((s) => s.group)
+  const tags = useApp((s) => s.tags)
+  const chip = (on: boolean) => cx('h-6 rounded-full border px-2 text-[11.5px] font-medium', on ? 'border-transparent bg-accent-soft text-accent-ink' : 'border-border text-text-2 hover:bg-hover')
+  const select = 'h-6 min-w-0 rounded-full border border-border bg-panel px-1 text-[11.5px] text-text-2'
+  return (
+    <div role="toolbar" aria-label="Filter and group" className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-2 py-1.5">
+      <button type="button" aria-pressed={filter.unread} className={chip(filter.unread)} onClick={() => setFilter({ unread: !filter.unread })}>Unread</button>
+      <button type="button" aria-pressed={filter.starred} className={chip(filter.starred)} onClick={() => setFilter({ starred: !filter.starred })}>Starred</button>
+      <button type="button" aria-pressed={filter.attach} aria-label="With attachments" title="With attachments" className={chip(filter.attach)} onClick={() => setFilter({ attach: !filter.attach })}><Paperclip className="size-3" /></button>
+      {(tags.length > 0 || filter.tag) && (
+        <select aria-label="Filter by tag" value={filter.tag} onChange={(e) => setFilter({ tag: e.target.value })} className={cx(select, 'max-w-28')}>
+          <option value="">Any tag</option>
+          {tags.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
+        </select>
+      )}
+      {filterQuery(filter) && <button type="button" className="px-1 text-[11.5px] text-accent-ink hover:underline" onClick={() => setFilter(NO_FILTER)}>Clear</button>}
+      <select aria-label="Group by" value={group} onChange={(e) => setGroup(e.target.value as Group)} className={cx(select, 'ml-auto')}>
+        <option value="none">No groups</option>
+        <option value="date">By date</option>
+        <option value="sender">By sender</option>
+        <option value="tag">By tag</option>
+      </select>
+    </div>
+  )
+}
+
 export function MessageList() {
   const rows = useApp((s) => s.rows)
   const view = useApp((s) => s.view)
@@ -177,6 +212,8 @@ export function MessageList() {
   const cursor = useApp((s) => s.cursor)
   const selected = useApp((s) => s.selected)
   const drafts = useApp((s) => s.drafts.length)
+  const group = useApp((s) => s.group)
+  const filter = useApp((s) => s.filter)
   const scroller = useRef<HTMLDivElement>(null)
   const [top, setTop] = useState(0)
   const [height, setHeight] = useState(800)
@@ -191,14 +228,32 @@ export function MessageList() {
   useEffect(() => {
     scroller.current!.scrollTop = 0
     setTop(0)
-  }, [view, account, query])
+  }, [view, account, query, filter, group])
+
+  // Headings and rows, each with its place from the top.
+  const items = useMemo(() => {
+    const out: { at: number; row?: Row; heading?: string }[] = []
+    let at = 0
+    let last = ''
+    for (const row of rows) {
+      const name = group === 'none' ? '' : groupOf(row, group).name
+      if (name !== last) {
+        out.push({ at, heading: name })
+        at += HEADING
+        last = name
+      }
+      out.push({ at, row })
+      at += HEIGHT
+    }
+    return { list: out, height: at }
+  }, [rows, group])
   // Keyboard movement keeps the cursor in sight.
   useEffect(() => {
     const el = scroller.current!
-    const at = get().rows.findIndex((r) => r.id === cursor)
-    if (at < 0) return
-    if (at * HEIGHT < el.scrollTop) el.scrollTop = at * HEIGHT
-    else if ((at + 1) * HEIGHT > el.scrollTop + el.clientHeight) el.scrollTop = (at + 1) * HEIGHT - el.clientHeight
+    const at = items.list.find((i) => i.row?.id === cursor)?.at
+    if (at === undefined) return
+    if (at < el.scrollTop) el.scrollTop = at
+    else if (at + HEIGHT > el.scrollTop + el.clientHeight) el.scrollTop = at + HEIGHT - el.clientHeight
   }, [cursor])
 
   const scroll = (e: React.UIEvent<HTMLDivElement>) => {
@@ -212,8 +267,9 @@ export function MessageList() {
   }
 
   // Only the rows in view exist.
-  const first = Math.max(0, Math.floor(top / HEIGHT) - 5)
-  const visible = rows.slice(first, first + Math.ceil(height / HEIGHT) + 10)
+  const found = items.list.findIndex((i) => i.at + HEIGHT > top)
+  const first = Math.max(0, found - 5)
+  const visible = items.list.slice(first, first + Math.ceil(height / HEIGHT) + 12)
   const colors = new Map(accounts.map((a) => [a.id, a.color]))
 
   return (
@@ -227,18 +283,25 @@ export function MessageList() {
           <Btn size="sm" variant="ghost" onClick={() => set({ selected: [] })}>Clear</Btn>
         </div>
       )}
+      {!local && <Filters />}
       <div ref={scroller} onScroll={scroll} role="listbox" aria-multiselectable aria-label="Conversations" className="relative min-h-0 flex-1 overflow-y-auto">
         {local ? (
           <LocalList />
         ) : (
-          <div className="relative" style={{ height: rows.length * HEIGHT }}>
-            {visible.map((row, i) => (
-              <RowView key={row.id} row={row} top={(first + i) * HEIGHT} color={colors.get(row.account_id)} narrowed={account !== null || accounts.length < 2} />
-            ))}
+          <div className="relative" style={{ height: items.height }}>
+            {visible.map(({ at, row, heading }) =>
+              row ? (
+                <RowView key={row.id} row={row} top={at} color={colors.get(row.account_id)} narrowed={account !== null || accounts.length < 2} />
+              ) : (
+                <h3 key={`group:${at}`} className="absolute inset-x-0 flex items-end truncate border-b border-border bg-panel-2 px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-text-3" style={{ top: at, height: HEADING }}>
+                  {heading}
+                </h3>
+              ),
+            )}
           </div>
         )}
         {(local ? (view === 'drafts' ? !drafts : false) : !rows.length) && (
-          <p className="absolute inset-x-0 top-24 text-center text-text-3">{query ? 'Nothing matches your search' : view === 'inbox' ? 'All caught up' : 'Nothing here'}</p>
+          <p className="absolute inset-x-0 top-24 text-center text-text-3">{query ? 'Nothing matches your search' : filterQuery(filter) ? 'Nothing matches this filter' : view === 'inbox' ? 'All caught up' : 'Nothing here'}</p>
         )}
       </div>
     </section>

@@ -149,6 +149,9 @@ pub struct Engine {
     tokens: Mutex<Tokens>,
     /// A connection per account for opening messages that are not downloaded yet.
     reading: tokio::sync::Mutex<HashMap<i64, Session>>,
+    /// Held while waiting changes are sent or folders are renamed or deleted, which would pull the
+    /// names from under them. ponytail: one lock for all accounts; per account if it ever waits.
+    changing: tokio::sync::Mutex<()>,
     pub data: PathBuf,
 }
 
@@ -187,6 +190,7 @@ impl Engine {
             workers: Default::default(),
             undo: Default::default(),
             tokens: Default::default(),
+            changing: Default::default(),
             reading: Default::default(),
             data: data.to_path_buf(),
         }))
@@ -468,6 +472,11 @@ impl Engine {
 
     /// Sends the person's waiting changes. Returns the folders they touched.
     async fn push(self: &Arc<Self>, account: &Account, session: &mut Session) -> Result<Vec<String>> {
+        let _turn = self.changing.lock().await;
+        self.push_waiting(account, session).await
+    }
+
+    async fn push_waiting(self: &Arc<Self>, account: &Account, session: &mut Session) -> Result<Vec<String>> {
         let mut touched = Vec::new();
         for (id, op, attempts) in self.store.due_ops(account.id)? {
             match sync::push_op(session, &op).await {
@@ -640,12 +649,91 @@ impl Engine {
         Ok(())
     }
 
+    /// The person's own folder `id` and those inside it, deepest first.
+    fn own_folders(&self, id: i64) -> Result<Vec<Folder>> {
+        let all = self.store.folders()?;
+        let top = all.iter().find(|f| f.id == id).cloned().ok_or_else(|| Error::new("That folder is gone"))?;
+        let inside = format!("{} / ", top.label);
+        let mut family: Vec<Folder> =
+            all.into_iter().filter(|f| f.account_id == top.account_id && (f.id == id || f.label.starts_with(&inside))).collect();
+        if family.iter().any(|f| !f.role.is_empty()) {
+            return Err(Error::new("Inbox, Sent, Archive and the other standard folders can't be changed"));
+        }
+        family.sort_by_key(|f| std::cmp::Reverse(f.name.len()));
+        Ok(family)
+    }
+
+    /// A connection for changing folders, with every waiting change already on the server.
+    async fn folder_session(self: &Arc<Self>, account: &Account) -> Result<Session> {
+        let mut session = self.connect(account).await?;
+        self.store.hurry_ops(account.id)?;
+        self.push_waiting(account, &mut session).await?;
+        Ok(session)
+    }
+
+    /// Lists the folders again after a change, and drops Undo, which remembers the old names.
+    async fn folders_changed(&self, account: i64, session: &mut Session) -> Result<()> {
+        lock(&self.undo).clear();
+        self.store.set_folders(account, &sync::folders(session).await?)?;
+        self.changed();
+        self.wake(Some(account), true);
+        Ok(())
+    }
+
+    pub async fn rename_folder(self: &Arc<Self>, id: i64, name: &str) -> Result<()> {
+        let _turn = self.changing.lock().await;
+        let family = self.own_folders(id)?;
+        let top = family.iter().find(|f| f.id == id).cloned().ok_or_else(|| Error::new("That folder is gone"))?;
+        let account = self.store.account(top.account_id)?;
+        let mut session = self.folder_session(&account).await?;
+        let new = sync::rename_folder(&mut session, &top.name, name).await?;
+        let renames: Vec<(i64, String)> =
+            family.iter().filter_map(|f| Some((f.id, format!("{new}{}", f.name.strip_prefix(&top.name)?)))).collect();
+        self.store.rename_folders(&renames)?;
+        self.folders_changed(account.id, &mut session).await?;
+        let now = self.store.folders()?;
+        let changes: Vec<_> = family
+            .into_iter()
+            .filter_map(|old| Some((old.name, old.label, Some(now.iter().find(|f| f.id == old.id)?.label.clone()))))
+            .collect();
+        self.store.rules_follow_folders(account.id, &changes)?;
+        Ok(())
+    }
+
+    /// Deletes a folder and those inside it; their mail goes to Trash (Gmail keeps it in All
+    /// Mail). Returns how many rules that filed into them were turned off.
+    pub async fn delete_folder(self: &Arc<Self>, id: i64) -> Result<usize> {
+        let _turn = self.changing.lock().await;
+        let family = self.own_folders(id)?;
+        let account = self.store.account(family[0].account_id)?;
+        let mut session = self.folder_session(&account).await?;
+        let gmail = matches!(account.imap.host.to_ascii_lowercase().as_str(), "imap.gmail.com" | "imap.googlemail.com");
+        let trash = match self.store.folders()?.into_iter().find(|f| f.account_id == account.id && f.role == "trash") {
+            _ if gmail => None,
+            Some(trash) => Some(trash.name),
+            // Somewhere to put the mail: it is never destroyed along with its folder.
+            None => {
+                sync::create_folder(&mut session, "Trash").await?;
+                Some("Trash".to_string())
+            }
+        };
+        let names: Vec<String> = family.iter().map(|f| f.name.clone()).collect();
+        sync::delete_folders(&mut session, &names, trash.as_deref()).await?;
+        self.folders_changed(account.id, &mut session).await?;
+        let changes: Vec<_> = family.into_iter().map(|f| (f.name, f.label, None)).collect();
+        self.store.rules_follow_folders(account.id, &changes)
+    }
+
     pub fn folders(&self) -> Result<Vec<Folder>> {
         self.store.folders()
     }
 
-    pub fn list(&self, view: &str, account: Option<i64>, query: &str, limit: usize) -> Result<Vec<Row>> {
-        if query.trim().is_empty() { self.store.list(view, account, limit) } else { self.store.search(query, account, limit) }
+    pub fn list(&self, view: &str, account: Option<i64>, query: &str, filter: &str, limit: usize) -> Result<Vec<Row>> {
+        if query.trim().is_empty() {
+            self.store.list(view, account, filter, limit)
+        } else {
+            self.store.search(&format!("{query} {filter}"), account, limit)
+        }
     }
 
     pub fn thread(&self, id: i64) -> Result<Vec<Head>> {

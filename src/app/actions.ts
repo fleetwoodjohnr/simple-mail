@@ -1,6 +1,6 @@
 // Everything a button, menu, key or event makes happen.
 import { api, errorMessage, type Action, type Draft, type Row } from '../lib/ipc'
-import { answer, emptyDraft, fromMailto } from '../lib/mail'
+import { NO_FILTER, answer, arrange, emptyDraft, filterQuery, fromMailto, type Filter, type Group } from '../lib/mail'
 import { fullDate } from '../lib/format'
 import { define } from './commands'
 import { get, set, toast } from './store'
@@ -21,15 +21,15 @@ let listing = 0
 /** Reads the list again. Only the newest request is applied. */
 export async function reload() {
   const n = ++listing
-  const { view, account, query, limit } = get()
-  const rows = view === 'outbox' || (view === 'drafts' && !query) ? [] : await attempt(() => api.list(view, account, query, limit))
-  if (n === listing && rows) set((s) => ({ rows, selected: s.selected.filter((id) => rows.some((r) => r.id === id)) }))
+  const { view, account, query, filter, limit } = get()
+  const rows = view === 'outbox' || (view === 'drafts' && !query) ? [] : await attempt(() => api.list(view, account, query, filterQuery(filter), limit))
+  if (n === listing && rows) set((s) => ({ rows: arrange(rows, s.group), selected: s.selected.filter((id) => rows.some((r) => r.id === id)) }))
 }
 
 export async function reloadAll() {
   // The list is asked for at the same time, so it isn't drawn a step after the sidebar.
-  const [folders, drafts, outbox] = await Promise.all([api.folders(), api.drafts(), api.outbox(), reload()])
-  set({ folders, drafts, outbox })
+  const [folders, tags, drafts, outbox] = await Promise.all([api.folders(), api.tags(), api.drafts(), api.outbox(), reload()])
+  set({ folders, tags, drafts, outbox })
   const { open, rows, thread } = get()
   if (open === null) return
   // The conversation may have a new newest message.
@@ -52,7 +52,18 @@ export async function reloadCalendars() {
 }
 
 export function show(view: string, account: number | null = null) {
-  set({ mode: 'mail', view, account, query: '', selected: [], cursor: null, open: null, thread: [], limit: 300, rows: [] })
+  set({ mode: 'mail', view, account, query: '', selected: [], cursor: null, open: null, thread: [], limit: 300, rows: [], filter: NO_FILTER })
+  void reload()
+}
+
+export function setFilter(change: Partial<Filter>) {
+  set((s) => ({ filter: { ...s.filter, ...change }, selected: [], cursor: null, limit: 300 }))
+  void reload()
+}
+
+export function setGroup(group: Group) {
+  localStorage.setItem('simple-mail-group', group)
+  set({ group })
   void reload()
 }
 
@@ -90,7 +101,7 @@ export function targets(): number[] {
 }
 
 const done: Partial<Record<Action['kind'], string>> = {
-  archive: 'Archived', trash: 'Moved to Trash', spam: 'Marked as spam', inbox: 'Moved to Inbox', move: 'Moved', label: 'Labelled', snooze: 'Snoozed', delete: 'Deleted',
+  archive: 'Archived', trash: 'Moved to Trash', spam: 'Marked as spam', inbox: 'Moved to Inbox', move: 'Moved', label: 'Copied', snooze: 'Snoozed', delete: 'Deleted', tag: 'Tagged', untag: 'Removed the tag from',
 }
 const leaves: Action['kind'][] = ['archive', 'trash', 'spam', 'inbox', 'move', 'snooze', 'delete']
 

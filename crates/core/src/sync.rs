@@ -200,22 +200,59 @@ fn encode_utf7(name: &str) -> String {
     out
 }
 
-/// Creates a folder. A "/" in the name nests it, whatever the server separates levels with.
-pub async fn create_folder(session: &mut Session, name: &str) -> Result<()> {
-    let parts: Vec<&str> = name.split('/').map(str::trim).filter(|p| !p.is_empty()).collect();
-    if parts.is_empty() || name.chars().any(char::is_control) {
+/// A typed folder name as this server spells it. A "/" nests it, whatever the server separates
+/// levels with.
+async fn server_name(session: &mut Session, typed: &str) -> Result<String> {
+    let parts: Vec<&str> = typed.split('/').map(str::trim).filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() || typed.chars().any(char::is_control) {
         return Err(Error::new("Type a folder name"));
     }
     let names: Vec<_> = session.imap.list(Some(""), Some("*")).await?.try_collect().await?;
     let separator = names.iter().find_map(|n| n.delimiter()).unwrap_or("/");
-    let full = encode_utf7(&parts.join(separator));
-    session
-        .imap
-        .create(&full)
-        .await
-        .map_err(|e| Error::new(format!("The server didn't create the folder: {}", server_words(&e.to_string()))))?;
+    Ok(encode_utf7(&parts.join(separator)))
+}
+
+fn folder_refused(what: &str, e: async_imap::error::Error) -> Error {
+    Error::new(format!("The server didn't {what} the folder: {}", server_words(&e.to_string())))
+}
+
+pub async fn create_folder(session: &mut Session, typed: &str) -> Result<()> {
+    let full = server_name(session, typed).await?;
+    session.imap.create(&full).await.map_err(|e| folder_refused("create", e))?;
     // Some other mail apps only show subscribed folders.
     let _ = session.imap.subscribe(&full).await;
+    Ok(())
+}
+
+/// Renames a folder; the server takes what is inside it along. Returns the new server name.
+pub async fn rename_folder(session: &mut Session, old: &str, typed: &str) -> Result<String> {
+    let new = server_name(session, typed).await?;
+    if new != old {
+        // Some servers refuse to rename the folder that is open.
+        select(session, "INBOX").await?;
+        session.imap.rename(old, &new).await.map_err(|e| folder_refused("rename", e))?;
+        let _ = session.imap.subscribe(&new).await;
+    }
+    Ok(new)
+}
+
+/// Deletes `folders`, deepest first. With `trash`, their mail is moved there first. Gmail's
+/// folders are labels, so there the mail stays in All Mail without that.
+pub async fn delete_folders(session: &mut Session, folders: &[String], trash: Option<&str>) -> Result<()> {
+    for name in folders {
+        if let Some(trash) = trash {
+            let mail = session.imap.select(name).await?.exists;
+            session.selected = Some(name.clone());
+            // Every message on the server, downloaded here or not.
+            if mail > 0 && session.can_move {
+                session.imap.uid_mv("1:*", trash).await?;
+            } else if mail > 0 {
+                session.imap.uid_copy("1:*", trash).await?;
+            }
+        }
+        select(session, "INBOX").await?;
+        session.imap.delete(name).await.map_err(|e| folder_refused("delete", e))?;
+    }
     Ok(())
 }
 

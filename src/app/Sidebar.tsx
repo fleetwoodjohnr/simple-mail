@@ -1,12 +1,12 @@
 import { Archive, Ban, Clock, File, Filter, Folder, FolderPlus, Inbox, MailOpen, Plus, Send, SendHorizontal, Star, Trash2, TriangleAlert } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { useState } from 'react'
-import { CtxContent, CtxItem, CtxMenu, CtxTrigger, IconBtn, cx } from '../ui'
-import { show, act } from './actions'
+import { CtxContent, CtxItem, CtxMenu, CtxSep, CtxSub, CtxTrigger, IconBtn, cx } from '../ui'
+import { show, act, attempt, reloadAll } from './actions'
+import { ACCENTS } from './accents'
 import { set, useApp } from './store'
 import { CalendarSidebar } from './CalendarView'
-import { api, type Account } from '../lib/ipc'
-import { NewFolder, filingRule } from './NewFolder'
+import { api } from '../lib/ipc'
+import { filingRule } from './Dialogs'
 
 function Item({ icon: Icon, label, on, count, onClick, onDrop, color }: { icon?: LucideIcon; label: string; on: boolean; count?: number; onClick: () => void; onDrop?: (ids: number[]) => void; color?: string }) {
   return (
@@ -39,7 +39,7 @@ export function Sidebar() {
   const status = useApp((s) => s.status)
   const mode = useApp((s) => s.mode)
   const keyring = useApp((s) => s.keyring)
-  const [adding, setAdding] = useState<Account | null>(null)
+  const tags = useApp((s) => s.tags)
 
   const unread = (role: string, of: number | null = null) => folders.filter((f) => f.role === role && (of === null || f.account_id === of)).reduce((n, f) => n + f.unread, 0)
   const on = (v: string, a: number | null = null) => view === v && account === a
@@ -77,7 +77,7 @@ export function Sidebar() {
               </div>
             </CtxTrigger>
             <CtxContent>
-              <CtxItem onSelect={() => setAdding(a)}>New folder…</CtxItem>
+              <CtxItem onSelect={() => set({ dialog: { kind: 'new-folder', account: a } })}>New folder…</CtxItem>
               <CtxItem onSelect={() => void api.refresh()}>Check for mail</CtxItem>
               <CtxItem onSelect={() => set({ panel: 'settings', settingsTab: 'accounts' })}>Account settings</CtxItem>
             </CtxContent>
@@ -96,16 +96,44 @@ export function Sidebar() {
                     </CtxTrigger>
                     <CtxContent>
                       <CtxItem onSelect={() => set({ panel: 'rules', editing: filingRule(a.id, f.label) })}>File mail here with a rule…</CtxItem>
+                      <CtxSep />
+                      <CtxItem onSelect={() => set({ dialog: { kind: 'rename-folder', folder: f } })}>Rename…</CtxItem>
+                      <CtxItem onSelect={() => set({ dialog: { kind: 'delete-folder', folder: f } })}>Delete…</CtxItem>
                     </CtxContent>
                   </CtxMenu>
                 ))}
-              <Item icon={FolderPlus} label="New folder" on={false} onClick={() => setAdding(a)} />
+              <Item icon={FolderPlus} label="New folder" on={false} onClick={() => set({ dialog: { kind: 'new-folder', account: a } })} />
             </div>
           )}
         </div>
       ))}
 
-      {adding && <NewFolder account={adding} onClose={() => setAdding(null)} />}
+      <div className="flex items-end justify-between">
+        <Heading>Tags</Heading>
+        <IconBtn label="New tag" size="sm" onClick={() => set({ dialog: { kind: 'new-tag' } })}>
+          <Plus className="size-3.5" />
+        </IconBtn>
+      </div>
+      {tags.map((t) => (
+        <CtxMenu key={t.name}>
+          <CtxTrigger asChild>
+            <div>
+              <Item color={t.color} label={t.name} on={view === `tag:${t.name}`} onClick={() => show(`tag:${t.name}`)} onDrop={(ids) => void act({ kind: 'tag', tag: t.name }, ids)} />
+            </div>
+          </CtxTrigger>
+          <CtxContent>
+            <CtxItem onSelect={() => set({ dialog: { kind: 'rename-tag', tag: t.name } })}>Rename…</CtxItem>
+            <CtxSub label="Colour">
+              {ACCENTS.map((c) => (
+                <CtxItem key={c.id} icon={<span className="size-3 rounded-full" style={{ background: c.color }} />} onSelect={() => void attempt(async () => (await api.setTagColor(t.name, c.color), await reloadAll()))}>
+                  {c.id[0].toUpperCase() + c.id.slice(1)}
+                </CtxItem>
+              ))}
+            </CtxSub>
+            <CtxItem onSelect={() => set({ dialog: { kind: 'delete-tag', tag: t.name } })}>Delete…</CtxItem>
+          </CtxContent>
+        </CtxMenu>
+      ))}
       <div className="flex-1" />
       {!keyring && (
         <p className="mb-2 rounded-lg border border-border p-2 text-[11.5px] leading-snug text-text-2">

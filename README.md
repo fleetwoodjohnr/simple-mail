@@ -7,10 +7,11 @@ computer, encrypted. No telemetry, no account with us, no server in the middle.
 
 - Gmail, Outlook and Microsoft 365, iCloud, Yahoo, AOL, Fastmail, Zoho, GMX, Proton (through
   Bridge) and any IMAP/SMTP server.
-- One inbox for every account, conversations, folders and labels, drafts, signatures, templates,
+- One inbox for every account, conversations, folders you can create, rename and delete, tags, filters and grouping,
+  drafts, signatures, templates,
   attachments, undo, undo send, send later, snooze, reminders when nobody replies, one-click
   unsubscribe.
-- Search as you type, offline: `from:` `to:` `subject:` `has:attachment` `is:unread` `before:2026-01-31`
+- Search as you type, offline: `from:` `to:` `subject:` `has:attachment` `is:unread` `tag:work` `before:2026-01-31`
   `after:` `in:sent`.
 - Rules that sort mail as it arrives, and suggestions worked out on your computer from what you do.
 - Calendar with month, week, day and agenda views, invitations, reminders, CalDAV (iCloud,

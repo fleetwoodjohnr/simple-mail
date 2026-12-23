@@ -11,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 use simple_mail_core::account;
 use simple_mail_core::calendar::{self, Calendar, Occurrence};
 use simple_mail_core::engine::{Engine, Message, Outgoing, Settings};
-use simple_mail_core::model::{Account, Folder, Row};
+use simple_mail_core::model::{Account, Folder, Row, Tag};
 use simple_mail_core::rules::{Rule, Suggestion};
 use simple_mail_core::send::{Attach, Draft};
 use simple_mail_core::store::{Action, Head};
@@ -152,13 +152,55 @@ pub async fn create_folder(state: State<'_, App>, account: i64, name: String) ->
 }
 
 #[tauri::command]
+pub async fn rename_folder(state: State<'_, App>, id: i64, name: String) -> CmdResult<()> {
+    Ok(state.engine.rename_folder(id, &name).await?)
+}
+
+#[tauri::command]
+pub async fn delete_folder(state: State<'_, App>, id: i64) -> CmdResult<usize> {
+    Ok(state.engine.delete_folder(id).await?)
+}
+
+#[tauri::command]
+pub async fn tags(state: State<'_, App>) -> CmdResult<Vec<Tag>> {
+    Ok(state.engine.store.tags()?)
+}
+
+#[tauri::command]
+pub async fn create_tag(state: State<'_, App>, name: String) -> CmdResult<String> {
+    Ok(state.engine.store.create_tag(&name)?)
+}
+
+#[tauri::command]
+pub async fn set_tag_color(state: State<'_, App>, name: String, color: String) -> CmdResult<()> {
+    Ok(state.engine.store.set_tag_color(&name, &color)?)
+}
+
+#[tauri::command]
+pub async fn rename_tag(state: State<'_, App>, name: String, to: String) -> CmdResult<()> {
+    Ok(state.engine.store.rename_tag(&name, &to)?)
+}
+
+#[tauri::command]
+pub async fn delete_tag(state: State<'_, App>, name: String) -> CmdResult<usize> {
+    Ok(state.engine.store.delete_tag(&name)?)
+}
+
+#[tauri::command]
 pub async fn folders(state: State<'_, App>) -> CmdResult<Vec<Folder>> {
     Ok(state.engine.folders()?)
 }
 
 #[tauri::command]
-pub async fn list(state: State<'_, App>, view: String, account: Option<i64>, query: String, limit: usize) -> CmdResult<Vec<Row>> {
-    Ok(state.engine.list(&view, account, &query, limit.min(20_000))?)
+pub async fn list(
+    state: State<'_, App>,
+    view: String,
+    account: Option<i64>,
+    query: String,
+    filter: String,
+    limit: usize,
+) -> CmdResult<Vec<Row>> {
+    Ok(state.engine.list(&view, account, &query, &filter, limit.min(20_000))?)
 }
 
 #[tauri::command]
