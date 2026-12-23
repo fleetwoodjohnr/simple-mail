@@ -1,0 +1,73 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Simple Mail",
+  "mainBinaryName": "simple-mail",
+  "identifier": "dev.simplemail.desktop",
+  "version": "0.1.0",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1471",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "freezePrototype": false,
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob: sm: http://sm.localhost",
+        "font-src": "'self' data:",
+        "connect-src": "ipc: http://ipc.localhost",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'",
+        "frame-src": "'self'"
+      },
+      "devCsp": {
+        "default-src": "'self'",
+        "script-src": "'self' 'unsafe-inline'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob: sm: http://sm.localhost",
+        "font-src": "'self' data:",
+        "connect-src": "ipc: http://ipc.localhost ws://localhost:1471",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "frame-src": "'self'"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "rpm", "appimage", "nsis", "msi", "app", "dmg"],
+    "category": "Productivity",
+    "homepage": "https://github.com/fleetwoodjohnr/simple-mail",
+    "license": "MIT OR Apache-2.0",
+    "shortDescription": "A fast, private email and calendar app",
+    "longDescription": "Simple Mail is a local-first email and calendar app for Gmail, Outlook, iCloud, Fastmail and any IMAP server, with rules, offline search and no telemetry.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "copyright": "Simple Mail contributors",
+    "createUpdaterArtifacts": false,
+    "linux": {
+      "deb": {
+        "desktopTemplate": "simple-mail.desktop",
+        "depends": ["libayatana-appindicator3-1"],
+        "recommends": ["gnome-keyring"]
+      },
+      "rpm": {
+        "desktopTemplate": "simple-mail.desktop",
+        "depends": ["libayatana-appindicator-gtk3"]
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [],
+      "requireSignedVersion": true
+    }
+  }
+}

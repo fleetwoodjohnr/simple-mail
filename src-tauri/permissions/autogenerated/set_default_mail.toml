@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-default-mail"
+description = "Enables the set_default_mail command without any pre-configured scope."
+commands.allow = ["set_default_mail"]
+
+[[permission]]
+identifier = "deny-set-default-mail"
+description = "Denies the set_default_mail command without any pre-configured scope."
+commands.deny = ["set_default_mail"]

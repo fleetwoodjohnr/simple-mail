@@ -1,0 +1,31 @@
+# Flatpak, repackaged from the release's .deb (the same binary); the release workflow copies it
+# here as simple-mail.deb. Inside Flatpak the app doesn't update itself.
+id: dev.simplemail.desktop
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: simple-mail
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  - --share=network
+  - --filesystem=xdg-download # saved attachments
+  - --filesystem=xdg-config/autostart:create # start at login
+  - --talk-name=org.freedesktop.secrets # the keyring
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher # tray icon
+modules:
+  - name: simple-mail
+    buildsystem: simple
+    sources:
+      - type: file
+        path: simple-mail.deb
+    build-commands:
+      - ar -x simple-mail.deb
+      - tar -xf data.tar.gz
+      - install -Dm755 usr/bin/simple-mail /app/bin/simple-mail
+      - install -Dm644 "usr/share/applications/Simple Mail.desktop" /app/share/applications/dev.simplemail.desktop.desktop
+      - sed -i 's/^Icon=.*/Icon=dev.simplemail.desktop/; s/^Exec=.*/Exec=simple-mail %U/' /app/share/applications/dev.simplemail.desktop.desktop
+      - for s in 32x32 128x128 256x256@2; do install -Dm644 usr/share/icons/hicolor/$s/apps/simple-mail.png /app/share/icons/hicolor/$s/apps/dev.simplemail.desktop.png; done

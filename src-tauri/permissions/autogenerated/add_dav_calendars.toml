@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-add-dav-calendars"
+description = "Enables the add_dav_calendars command without any pre-configured scope."
+commands.allow = ["add_dav_calendars"]
+
+[[permission]]
+identifier = "deny-add-dav-calendars"
+description = "Denies the add_dav_calendars command without any pre-configured scope."
+commands.deny = ["add_dav_calendars"]

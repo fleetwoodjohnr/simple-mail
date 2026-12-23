@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-calendars"
+description = "Enables the calendars command without any pre-configured scope."
+commands.allow = ["calendars"]
+
+[[permission]]
+identifier = "deny-calendars"
+description = "Denies the calendars command without any pre-configured scope."
+commands.deny = ["calendars"]

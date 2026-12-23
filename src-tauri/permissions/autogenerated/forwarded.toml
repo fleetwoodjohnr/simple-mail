@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-forwarded"
+description = "Enables the forwarded command without any pre-configured scope."
+commands.allow = ["forwarded"]
+
+[[permission]]
+identifier = "deny-forwarded"
+description = "Denies the forwarded command without any pre-configured scope."
+commands.deny = ["forwarded"]

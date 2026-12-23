@@ -1,0 +1,52 @@
+[package]
+name = "simple-mail-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+futures = "0.3"
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+rustls-platform-verifier = "0.7"
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
+mail-parser = { version = "1", features = ["full_encoding"] }
+mail-builder = "2"
+ammonia = "4"
+ureq = "3"
+roxmltree = "0.21"
+rrule = "0.14"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono-tz = "0.10"
+iana-time-zone = "0.1"
+sha2 = "0.11"
+base64 = "0.22"
+getrandom = "0.3"
+url = "2"
+keyring-core = "1"
+zeroize = "1"
+# Updates
+semver = "1"
+hex = "0.4"
+data-encoding = "2"
+minisign-verify = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = "1.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

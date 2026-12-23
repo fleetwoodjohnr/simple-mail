@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-unsend"
+description = "Enables the unsend command without any pre-configured scope."
+commands.allow = ["unsend"]
+
+[[permission]]
+identifier = "deny-unsend"
+description = "Denies the unsend command without any pre-configured scope."
+commands.deny = ["unsend"]
