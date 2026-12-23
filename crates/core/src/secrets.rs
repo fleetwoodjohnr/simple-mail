@@ -39,6 +39,15 @@ fn keyring_get(id: &str) -> Result<Option<String>> {
     }
 }
 
+/// Reading can succeed where nothing can be saved (a keyring that was never set up), so both are
+/// tried.
+fn keyring_saves() -> bool {
+    let Ok(entry) = keyring_entry("probe") else { return false };
+    let ok = entry.set_password("ok").is_ok() && entry.get_password().is_ok_and(|v| v == "ok");
+    let _ = entry.delete_credential();
+    ok
+}
+
 fn keyring_delete(id: &str) -> Result<()> {
     match keyring_entry(id)?.delete_credential() {
         Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
@@ -47,7 +56,7 @@ fn keyring_delete(id: &str) -> Result<()> {
 }
 
 impl Secrets {
-    /// The keyring if it answers, otherwise a protected file at `fallback`. A copy that has
+    /// The keyring if it works, otherwise a protected file at `fallback`. A copy that has
     /// already fallen back stays with the file, so its database key is not lost. With `expected`
     /// (there is mail already and no file) the key can only be in the keyring, which at login may
     /// take a while to be ready.
@@ -56,7 +65,8 @@ impl Secrets {
             return Secrets::file(fallback);
         }
         for attempt in 0.. {
-            if keyring_get("probe").is_ok() {
+            // With mail already here the keyring is only read: a new key must never replace its key.
+            if if expected { keyring_get("probe").is_ok() } else { keyring_saves() } {
                 break;
             }
             if !expected {
