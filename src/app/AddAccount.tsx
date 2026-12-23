@@ -59,8 +59,9 @@ const PROVIDERS: Provider[] = [
 ]
 
 const REGISTER: Step[] = [
+  { text: 'A personal account first needs a free Azure account (Microsoft asks for a card to check who you are).', link: ['Open Azure sign-up', 'https://azure.microsoft.com/free'] },
   { text: 'Open App registrations and choose New registration.', link: ['Open Microsoft Entra', 'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade'] },
-  { text: 'Name it Simple Mail. Account types: any organisation and personal Microsoft accounts.' },
+  { text: 'Name it Simple Mail. Account types: “Any Entra ID Tenant + Personal Microsoft accounts”.' },
   { text: 'Redirect URI: “Public client/native (mobile & desktop)”, http://localhost' },
   { text: 'Register, then paste the Application (client) ID here.' },
 ]
