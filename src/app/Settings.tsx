@@ -222,7 +222,7 @@ function Calendars() {
         <div className="space-y-2">
           <h3 className="font-semibold">Google Calendar, two-way</h3>
           <p className="text-[12px] leading-relaxed text-text-3">
-            Needs your own Google client ID: in Google Cloud Console, create a project, enable the “CalDAV API”, set up the consent screen with yourself as a test user, then create an OAuth client of type “Desktop app”. Google will warn that the app is unverified.
+            Needs your own Google client ID: in Google Cloud Console, create a project, enable the “CalDAV API”, set up the consent screen and publish it “In production” (left in “Testing”, Google ends the sign-in after 7 days), then create an OAuth client of type “Desktop app”. Google will warn that the app is unverified.
           </p>
           <input aria-label="Google client ID" placeholder="Client ID" value={google.id} onChange={(e) => setGoogle({ ...google, id: e.target.value })} className={inputCls} />
           <input aria-label="Google client secret" placeholder="Client secret" value={google.secret} onChange={(e) => setGoogle({ ...google, secret: e.target.value })} className={inputCls} />
