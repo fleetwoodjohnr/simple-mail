@@ -1,0 +1,2 @@
+# Signed test files and the update keys must arrive byte for byte, on Windows too.
+* text=auto eol=lf
