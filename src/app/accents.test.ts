@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { ACCENTS } from './accents'
 
@@ -14,8 +15,18 @@ describe('accent colours', () => {
   for (const a of ACCENTS) {
     it(`${a.label}: white text is readable and it stands out on every surface`, () => {
       expect(ratio('#ffffff', a.color)).toBeGreaterThanOrEqual(4.5)
-      for (const surface of ['#121214', '#18181b', '#1c1c20', '#222226']) expect(ratio(a.color, surface)).toBeGreaterThanOrEqual(3)
-      for (const surface of ['#f7f7f8', '#ffffff']) expect(ratio(a.color, surface)).toBeGreaterThanOrEqual(3)
+      for (const surface of ['#141a22', '#181f29', '#1d2530', '#1f2833']) expect(ratio(a.color, surface)).toBeGreaterThanOrEqual(3)
+      for (const surface of ['#f4f6f9', '#ffffff']) expect(ratio(a.color, surface)).toBeGreaterThanOrEqual(3)
     })
+  }
+})
+
+it('text is readable on every surface', () => {
+  const css = readFileSync('src/styles.css', 'utf8')
+  for (const theme of [':root {', '.dark {']) {
+    const block = css.slice(css.indexOf(`\n${theme}`), css.indexOf('}', css.indexOf(`\n${theme}`)))
+    const color = (name: string) => block.match(new RegExp(`--${name}: (#[0-9a-f]{6})`))![1]!
+    for (const text of ['text', 'text-2', 'text-3', 'danger'])
+      for (const surface of ['bg', 'panel', 'panel-2', 'elev', 'workspace']) expect(ratio(color(text), color(surface)), `${theme} ${text} on ${surface}`).toBeGreaterThanOrEqual(4.5)
   }
 })

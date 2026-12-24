@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Archive, Ban, CalendarDays, Clock, Download, FolderInput, Forward, Mail, Reply, ReplyAll, ShieldAlert, Star, Tag, Trash2 } from 'lucide-react'
 import { api, errorMessage, type Head, type Message } from '../lib/ipc'
-import { clock, fullDate, initials, size, when } from '../lib/format'
+import { clock, fullDate, size, when } from '../lib/format'
 import { failedChecks, misleading } from '../lib/mail'
-import { Btn, CtxContent, CtxMenu, CtxTrigger, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, Modal, cx } from '../ui'
-import { act, attempt, composeLink, imageProxy, isDark, reply } from './actions'
+import { Avatar, Btn, IconBtn, Menu, MenuContent, MenuItem, MenuTrigger, Modal, Select, cx } from '../ui'
+import { act, attempt, composeLink, imageProxy, isDark, reply, unsubscribe } from './actions'
 import { handleKeydown } from './commands'
 import { MoveItems, snoozes } from './MessageList'
 import { TagChip, TagItems } from './Tags'
@@ -60,7 +60,7 @@ function Invitation({ head, message }: { head: Head; message: Message }) {
       setAnswered(word)
     })
   return (
-    <div className="mb-3 rounded-xl border border-border bg-panel-2 p-3">
+    <div className="mb-4 rounded-xl bg-panel-2 p-4">
       <div className="flex items-start gap-3">
         <CalendarDays className="mt-0.5 size-5 shrink-0 text-accent" />
         <div className="min-w-0 flex-1">
@@ -84,9 +84,9 @@ function Invitation({ head, message }: { head: Head; message: Message }) {
           {writable.length > 0 && (
             <label className="ml-auto flex items-center gap-1.5 text-[12px] text-text-2">
               Add to
-              <select value={chosen ?? ''} onChange={(e) => setCalendar(Number(e.target.value))} className="h-7 rounded-md border border-border bg-panel px-1">
+              <Select small value={chosen ?? ''} onChange={(e) => setCalendar(Number(e.target.value))} >
                 {writable.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
+              </Select>
             </label>
           )}
         </div>
@@ -127,13 +127,14 @@ function MessageCard({ head, initiallyOpen }: { head: Head; initiallyOpen: boole
   const body = message?.body
 
   return (
-    <article className="rounded-xl border border-border bg-panel">
-      <header className="flex cursor-default items-center gap-3 px-4 py-3" onClick={() => setExpanded(!expanded)}>
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[12px] font-semibold text-accent-ink">{initials(name)}</span>
+    <article className="border-t border-border first:border-t-0">
+      <header className="flex cursor-default items-center gap-3 px-2 py-4" onClick={() => setExpanded(!expanded)}>
+        <Avatar name={head.from_name} addr={head.from_addr} size={38} />
         <div className="min-w-0 flex-1 leading-snug">
-          <div className="flex items-baseline gap-2">
-            <span className="truncate font-semibold">{name}</span>
-            {head.from_name && <span className="truncate text-[12px] text-text-3 select-text">{head.from_addr}</span>}
+          {/* The address says who it really is from, so it moves to its own line rather than being cut. */}
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="max-w-full truncate font-semibold">{name}</span>
+            {head.from_name && <span className="max-w-full truncate text-[12px] text-text-3 select-text">{head.from_addr}</span>}
           </div>
           <div className="truncate text-[12px] text-text-3">{expanded ? `To ${head.recipients}${head.cc ? `, ${head.cc}` : ''}` : head.snippet}</div>
         </div>
@@ -147,7 +148,7 @@ function MessageCard({ head, initiallyOpen }: { head: Head; initiallyOpen: boole
         )}
       </header>
       {expanded && (
-        <div className="px-4 pb-4">
+        <div className="px-2 pb-6">
           {(failed.length > 0 || head.role === 'spam') && (
             <p role="alert" className="mb-3 flex items-start gap-2 rounded-lg bg-danger/10 p-2.5 text-danger">
               <ShieldAlert className="mt-0.5 size-4 shrink-0" />
@@ -159,23 +160,17 @@ function MessageCard({ head, initiallyOpen }: { head: Head; initiallyOpen: boole
               Mailing list
               <button
                 className="font-medium text-accent-ink hover:underline"
-                onClick={() =>
-                  void attempt(async () => {
-                    const left = await api.unsubscribe(head.id)
-                    if (left?.startsWith('mailto:')) composeLink(left)
-                    else toast(left ? 'Opened the unsubscribe page' : 'Unsubscribed')
-                  })
-                }
+                onClick={() => void unsubscribe(head.id)}
               >
                 Unsubscribe
               </button>
             </p>
           )}
           {!!body?.blocked && (
-            <p className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-panel-2 px-3 py-1.5 text-[12px] text-text-2">
+            <p className="mb-3 flex flex-wrap items-center gap-2 rounded-[10px] bg-panel-2 py-1.5 pl-3.5 pr-1.5 text-[12px] text-text-2">
               <span className="flex-1">Remote pictures are hidden so the sender can't tell you opened this.</span>
               <Btn size="sm" variant="ghost" onClick={() => setImages(true)}>Show</Btn>
-              <Btn size="sm" variant="ghost" onClick={() => void attempt(async () => (await api.trustSender(head.from_addr), setImages(true)))}>Always from this sender</Btn>
+              <Btn size="sm" variant="ghost" onClick={() => void attempt(async () => (await api.trustSender(head.from_addr), set({ settings: await api.settings() }), setImages(true)))}>Always from this sender</Btn>
             </p>
           )}
           {message?.event && <Invitation head={head} message={message} />}
@@ -187,7 +182,7 @@ function MessageCard({ head, initiallyOpen }: { head: Head; initiallyOpen: boole
                   <button
                     onClick={() => void attempt(async () => toast(`Saved to ${await api.saveAttachment(head.id, a.index)}`))}
                     title={a.risky ? 'This kind of file can run a program. Only open it if you were expecting it.' : 'Save to Downloads'}
-                    className={cx('flex items-center gap-2 rounded-lg border px-3 py-1.5 hover:bg-hover', a.risky ? 'border-danger text-danger' : 'border-border')}
+                    className={cx('flex h-11 items-center gap-2.5 rounded-xl border px-3.5 hover:bg-hover', a.risky ? 'border-danger text-danger' : 'border-border')}
                   >
                     {a.risky ? <ShieldAlert className="size-4" /> : <Download className="size-4 text-text-3" />}
                     <span className="max-w-60 truncate">{a.name}</span>
@@ -230,8 +225,8 @@ export function Reader() {
   const last = thread[thread.length - 1]
   if (open === null || !last)
     return (
-      <section aria-label="Reader" className="flex flex-1 flex-col items-center justify-center gap-3 bg-workspace text-text-3">
-        <Mail className="size-10 opacity-40" />
+      <section aria-label="Reader" className="sheet flex min-w-0 flex-1 flex-col items-center justify-center gap-3 text-text-3">
+        <Mail className="size-9 opacity-40" strokeWidth={1.4} />
         <p>{selected.length > 1 ? `${selected.length} conversations selected` : 'Select a conversation to read it'}</p>
       </section>
     )
@@ -239,8 +234,8 @@ export function Reader() {
   const tags = [...new Set(thread.flatMap((h) => h.tags))].sort()
   const bin = view === 'trash' || view === 'spam'
   return (
-    <section aria-label="Reader" className="flex min-w-0 flex-1 flex-col bg-workspace">
-      <div className="flex shrink-0 items-center gap-1 border-b border-border bg-panel px-3 py-1.5">
+    <section aria-label="Reader" className="sheet flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div role="toolbar" aria-label="Conversation" className="flex shrink-0 items-center gap-0.5 border-b border-border px-3 py-2">
         <IconBtn label="Archive" shortcut="e" onClick={() => void act({ kind: 'archive' }, ids())}><Archive className="size-4" /></IconBtn>
         <IconBtn label={bin ? 'Delete for good' : 'Move to Trash'} shortcut="Delete" onClick={() => void act({ kind: bin ? 'delete' : 'trash' }, ids())}><Trash2 className="size-4" /></IconBtn>
         <IconBtn label={view === 'spam' ? 'Not spam' : 'Mark as spam'} onClick={() => void act({ kind: view === 'spam' ? 'inbox' : 'spam' }, ids())}><Ban className="size-4" /></IconBtn>
@@ -253,14 +248,11 @@ export function Reader() {
             ))}
           </MenuContent>
         </Menu>
-        <CtxMenu>
-          <CtxTrigger asChild>
-            <IconBtn label="Move to a folder" onClick={(e) => e.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: e.clientX, clientY: e.clientY }))}>
-              <FolderInput className="size-4" />
-            </IconBtn>
-          </CtxTrigger>
-          <CtxContent><MoveItems ids={ids} kind="move" /></CtxContent>
-        </CtxMenu>
+        <span aria-hidden className="mx-1.5 h-5 w-px bg-border" />
+        <Menu>
+          <MenuTrigger asChild><IconBtn label="Move to a folder"><FolderInput className="size-4" /></IconBtn></MenuTrigger>
+          <MenuContent><MoveItems ids={ids} kind="move" Item={MenuItem} /></MenuContent>
+        </Menu>
         <Menu>
           <MenuTrigger asChild><IconBtn label="Tag"><Tag className="size-4" /></IconBtn></MenuTrigger>
           <MenuContent>
@@ -271,21 +263,23 @@ export function Reader() {
           <Star className={cx('size-4', flagged && 'fill-warn text-warn')} />
         </IconBtn>
       </div>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-        <h1 className="px-1 text-[18px] font-semibold tracking-[-0.01em] select-text">{last.subject || '(no subject)'}</h1>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+       <div className="mx-auto max-w-[860px] px-6 pb-8 pt-6">
+        <h1 className="mb-2 px-2 text-[22px] font-semibold leading-tight tracking-[-0.02em] select-text [overflow-wrap:anywhere]">{last.subject || '(no subject)'}</h1>
         {tags.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 px-1">
+          <div className="mb-3 mt-2.5 flex flex-wrap gap-1.5 px-2">
             {tags.map((t) => <TagChip key={t} name={t} onRemove={() => void act({ kind: 'untag', tag: t }, ids())} />)}
           </div>
         )}
         {thread.map((head, i) => (
           <MessageCard key={head.id} head={head} initiallyOpen={i === thread.length - 1 || head.unread} />
         ))}
-        <div className="flex gap-2 px-1 pb-6">
+        <div className="flex gap-2 border-t border-border px-2 pt-5">
           <Btn onClick={() => void reply('reply')}><Reply className="size-4" /> Reply</Btn>
           {(last.cc || last.recipients.includes(',')) && <Btn onClick={() => void reply('all')}><ReplyAll className="size-4" /> Reply all</Btn>}
           <Btn onClick={() => void reply('forward')}><Forward className="size-4" /> Forward</Btn>
         </div>
+       </div>
       </div>
     </section>
   )

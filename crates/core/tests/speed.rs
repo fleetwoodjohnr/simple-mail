@@ -94,6 +94,13 @@ fn a_large_mailbox_stays_fast() {
         let found = timed(&format!("search {query:?}"), Duration::from_millis(50), || store.search(query, None, 100).expect("search"));
         assert!(!found.is_empty(), "{query}");
     }
+    timed("rate new mail", Duration::from_secs(10), || store.rate_new().expect("rate"));
+    timed("rate the inbox again", Duration::from_secs(10), || store.rate_inbox().expect("rate"));
+    timed("important mail", Duration::from_millis(200), || store.list("inbox", None, "is:important", 300).expect("list"));
+    timed("mail waiting for a reply", Duration::from_millis(500), || store.list("inbox", None, "is:waiting", 300).expect("list"));
+    let analysis = timed("analyze the inbox", Duration::from_secs(5), || store.analyze(None).expect("analyze"));
+    assert_eq!(analysis.total, COUNT);
+    timed("inbox report", Duration::from_secs(5), || store.report(None, Some(7)).expect("report"));
     let id = rows[0].id;
     timed("open a message", Duration::from_millis(50), || {
         store.thread(id).expect("thread");

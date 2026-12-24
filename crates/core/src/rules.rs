@@ -80,18 +80,23 @@ impl Default for Rule {
     }
 }
 
-struct Facts {
-    id: i64,
-    account: i64,
-    from: String,
-    from_addr: String,
-    to: String,
-    subject: String,
-    body: String,
-    list: String,
-    attach: bool,
-    size: i64,
-    date: i64,
+#[derive(Default)]
+pub(crate) struct Facts {
+    pub id: i64,
+    pub account: i64,
+    pub from: String,
+    pub from_name: String,
+    pub from_addr: String,
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+    pub list: String,
+    /// A mailing list, by its List-Id or its offer to unsubscribe.
+    pub bulk: bool,
+    pub attach: bool,
+    pub size: i64,
+    pub date: i64,
+    pub seen: bool,
 }
 
 fn holds(c: &Condition, f: &Facts, now: i64) -> bool {
@@ -103,6 +108,8 @@ fn holds(c: &Condition, f: &Facts, now: i64) -> bool {
         Field::To => &f.to,
         Field::Subject => &f.subject,
         Field::Body => &f.body,
+        // Without a value: any mailing list, or none.
+        Field::List if c.value.trim().is_empty() => return f.bulk != (c.test == Test::Lacks),
         Field::List => &f.list,
         Field::Attachment => return f.attach != (c.test == Test::Lacks),
         Field::Size | Field::Age => {
@@ -129,17 +136,24 @@ fn holds(c: &Condition, f: &Facts, now: i64) -> bool {
     }
 }
 
-fn matches(rule: &Rule, f: &Facts, now: i64) -> bool {
+pub(crate) fn matches(rule: &Rule, f: &Facts, now: i64) -> bool {
     !rule.conditions.is_empty()
         && rule.account_id.is_none_or(|a| a == f.account)
         && if rule.all { rule.conditions.iter().all(|c| holds(c, f, now)) } else { rule.conditions.iter().any(|c| holds(c, f, now)) }
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct Suggestion {
-    pub key: String,
-    pub detail: String,
-    pub rule: Rule,
+/// What a run over several rules did, or would do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Ran {
+    /// Messages that at least one rule matched.
+    pub total: usize,
+    /// How many each rule matched, by rule id.
+    pub rules: Vec<(i64, usize)>,
+}
+
+/// Leaves the inbox, or would.
+pub(crate) fn moves(action: &Do) -> bool {
+    matches!(action, Do::Move { .. } | Do::Archive | Do::Trash)
 }
 
 impl Store {
@@ -161,7 +175,7 @@ impl Store {
         if rule.conditions.is_empty() || rule.actions.is_empty() {
             return Err(crate::Error::new("A rule needs at least one condition and one action"));
         }
-        if rule.conditions.iter().any(|c| c.field != Field::Attachment && c.value.trim().is_empty()) {
+        if rule.conditions.iter().any(|c| !matches!(c.field, Field::Attachment | Field::List) && c.value.trim().is_empty()) {
             return Err(crate::Error::new("Fill in every condition"));
         }
         self.write(|c| {
@@ -183,63 +197,98 @@ impl Store {
         })
     }
 
-    fn facts(&self, id: i64, body: bool) -> Result<Option<Facts>> {
-        let facts = self.read(|c| {
-            Ok(c.prepare_cached(
-                "SELECT account_id, from_name, from_addr, recipients || ' ' || cc, subject, list_id, attach, size, date FROM messages WHERE id = ?1",
-            )?
-            .query_row([id], |r| {
-                let (name, address): (String, String) = (r.get(1)?, r.get(2)?);
-                Ok(Facts {
-                    id,
-                    account: r.get(0)?,
-                    from: format!("{name} {address}"),
-                    from_addr: address,
-                    to: r.get(3)?,
-                    subject: r.get(4)?,
-                    body: String::new(),
-                    list: r.get(5)?,
-                    attach: r.get(6)?,
-                    size: r.get(7)?,
-                    date: r.get(8)?,
-                })
-            })
-            .optional()?)
+    /// What rules look at, for each of `ids` that still exists.
+    pub(crate) fn facts(&self, ids: &[i64], body: bool) -> Result<Vec<Facts>> {
+        let mut found = self.read(|c| {
+            let mut s = c.prepare_cached(
+                "SELECT account_id, from_name, from_addr, recipients || ' ' || cc, subject, list_id, attach, size, date,
+                        list_id != '' OR unsubscribe != '', seen FROM messages WHERE id = ?1",
+            )?;
+            let mut out = Vec::with_capacity(ids.len());
+            for &id in ids {
+                let facts = s.query_row([id], |r| {
+                    let (name, address): (String, String) = (r.get(1)?, r.get(2)?);
+                    Ok(Facts {
+                        id,
+                        account: r.get(0)?,
+                        from: format!("{name} {address}"),
+                        from_name: name,
+                        from_addr: address,
+                        to: r.get(3)?,
+                        subject: r.get(4)?,
+                        body: String::new(),
+                        list: r.get(5)?,
+                        attach: r.get(6)?,
+                        size: r.get(7)?,
+                        date: r.get(8)?,
+                        bulk: r.get(9)?,
+                        seen: r.get(10)?,
+                    })
+                });
+                out.extend(facts.optional()?);
+            }
+            Ok(out)
         })?;
-        match facts {
-            Some(mut f) => {
-                if body && let Some(raw) = self.raw(id)? {
+        if body {
+            for f in &mut found {
+                if let Some(raw) = self.raw(f.id)? {
                     f.body = crate::content::parse(&raw, 0, 0, true).text;
                 }
-                Ok(Some(f))
             }
-            None => Ok(None),
         }
+        Ok(found)
     }
 
-    /// Which of `ids` the rule applies to.
-    pub fn matching(&self, rule: &Rule, ids: &[i64]) -> Result<Vec<i64>> {
-        let body = rule.conditions.iter().any(|c| c.field == Field::Body);
+    /// Which of `ids` each rule applies to. Every message is read once, however many rules there are.
+    fn matching_each(&self, rules: &[Rule], ids: &[i64]) -> Result<Vec<Vec<i64>>> {
+        let body = rules.iter().any(|r| r.conditions.iter().any(|c| c.field == Field::Body));
         let now = now();
-        let mut out = Vec::new();
-        for &id in ids {
-            if let Some(f) = self.facts(id, body)?
-                && matches(rule, &f, now)
-            {
-                out.push(f.id);
+        let mut out = vec![Vec::new(); rules.len()];
+        // In parts, so that the texts of a whole inbox are never in memory together.
+        for part in ids.chunks(500) {
+            for f in self.facts(part, body)? {
+                for (rule, matched) in rules.iter().zip(&mut out) {
+                    if matches(rule, &f, now) {
+                        matched.push(f.id);
+                    }
+                }
             }
         }
         Ok(out)
     }
 
-    /// Everything in the inboxes, newest first.
-    pub fn inbox_ids(&self) -> Result<Vec<i64>> {
+    /// Which of `ids` the rule applies to.
+    pub fn matching(&self, rule: &Rule, ids: &[i64]) -> Result<Vec<i64>> {
+        Ok(self.matching_each(std::slice::from_ref(rule), ids)?.remove(0))
+    }
+
+    /// Everything in the inboxes, or in one account's, newest first.
+    pub fn inbox_ids(&self, account: Option<i64>) -> Result<Vec<i64>> {
         self.read(|c| {
             let mut s = c.prepare_cached(
-                "SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' ORDER BY m.id DESC",
+                "SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id
+                 WHERE f.role = 'inbox' AND (?1 IS NULL OR m.account_id = ?1) ORDER BY m.id DESC",
             )?;
-            Ok(s.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+            Ok(s.query_map([account], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
         })
+    }
+
+    /// Runs several rules over `ids` as one thing to undo; with `dry`, only says what they match.
+    pub fn run_rules(&self, rules: &[Rule], ids: &[i64], dry: bool) -> Result<(Ran, Undo)> {
+        let matched = self.matching_each(rules, ids)?;
+        let mut undo = Undo::default();
+        // All marking and tagging first: a message that one rule has moved can't be marked on the
+        // server by the next.
+        for moving in [false, true] {
+            for (rule, ids) in rules.iter().zip(&matched).filter(|_| !dry) {
+                let actions: Vec<Do> = rule.actions.iter().filter(|a| moves(a) == moving).cloned().collect();
+                if !actions.is_empty() {
+                    undo.and(self.run_rule(&Rule { actions, ..rule.clone() }, ids)?);
+                }
+            }
+        }
+        let total = matched.iter().flatten().collect::<std::collections::HashSet<_>>().len();
+        Ok((Ran { total, rules: rules.iter().zip(&matched).map(|(r, ids)| (r.id, ids.len())).collect() }, undo))
     }
 
     /// Carries out a rule's actions on messages it matched.
@@ -247,7 +296,7 @@ impl Store {
         let mut undo = Undo::default();
         // Moving comes last: a message that has moved can't be marked or labelled on the server yet.
         let mut actions = rule.actions.clone();
-        actions.sort_by_key(|a| matches!(a, Do::Move { .. } | Do::Archive | Do::Trash) as u8);
+        actions.sort_by_key(moves);
         for &id in ids {
             let Some((account, message_id)) = self.read(|c| {
                 Ok(c.query_row("SELECT account_id, message_id FROM messages WHERE id = ?1", [id], |r| {
@@ -304,11 +353,8 @@ impl Store {
 
     /// Runs every enabled rule over newly arrived messages.
     pub fn apply_rules(&self, ids: &[i64]) -> Result<()> {
-        for rule in self.rules()?.into_iter().filter(|r| r.enabled) {
-            let matched = self.matching(&rule, ids)?;
-            self.run_rule(&rule, &matched)?;
-        }
-        Ok(())
+        let rules: Vec<Rule> = self.rules()?.into_iter().filter(|r| r.enabled).collect();
+        self.run_rules(&rules, ids, false).map(drop)
     }
 
     /// Keeps rules in step with folders that were renamed or deleted: (server name, shown name,
@@ -369,165 +415,6 @@ impl Store {
             Ok(())
         })
     }
-
-    /// Rules worth offering: a sender whose mail is deleted or archived at least four times in five
-    /// (of five or more), mail that could be filed into a folder, or a mailing list never opened.
-    pub fn suggestions(&self) -> Result<Vec<Suggestion>> {
-        let ruled: Vec<String> = self
-            .rules()?
-            .iter()
-            .flat_map(|r| r.conditions.iter().filter(|c| c.field == Field::From).map(|c| c.value.to_lowercase()))
-            .collect();
-        self.read(|c| {
-            let mut found: Vec<Idea> = Vec::new();
-            let mut s = c.prepare(
-                "SELECT from_addr, count(DISTINCT message_id),
-                        count(DISTINCT CASE WHEN action = 'trash' AND unread THEN message_id END),
-                        count(DISTINCT CASE WHEN action = 'archive' THEN message_id END)
-                 FROM history WHERE from_addr != '' GROUP BY from_addr HAVING count(DISTINCT message_id) >= 3",
-            )?;
-            let senders =
-                s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?;
-            for row in senders {
-                let (from, total, deleted, archived) = row?;
-                if total >= 5 && deleted * 5 >= total * 4 {
-                    found.push((
-                        format!("delete:{from}"),
-                        from,
-                        format!("You deleted {deleted} of {total} messages without reading them."),
-                        vec![Do::Trash],
-                        None,
-                    ));
-                } else if total >= 5 && archived * 5 >= total * 4 {
-                    found.push((
-                        format!("archive:{from}"),
-                        from,
-                        format!("You archived {archived} of {total} messages."),
-                        vec![Do::Archive],
-                        None,
-                    ));
-                } else if let Some((folder, moved)) = c
-                    .query_row(
-                        "SELECT f.label, count(DISTINCT h.message_id) n FROM history h JOIN folders f ON f.name = h.folder AND f.role = ''
-                         WHERE h.from_addr = ?1 AND h.action = 'move' GROUP BY f.label ORDER BY n DESC LIMIT 1",
-                        [&from],
-                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
-                    )
-                    .optional()?
-                    && moved * 5 >= total * 4
-                {
-                    found.push((
-                        format!("move:{from}"),
-                        from,
-                        format!("You moved {moved} of {total} messages to {folder}."),
-                        vec![Do::Move { folder }],
-                        None,
-                    ));
-                }
-            }
-            // Mail already in the person's folders, however it got there (webmail, another app).
-            let mut s = c.prepare(
-                "WITH s AS (
-                   SELECT lower(m.from_addr) addr, m.message_id, m.account_id, f.id folder, f.role, f.label
-                   FROM messages m JOIN folders f ON f.id = m.folder_id
-                   WHERE f.role IN ('', 'inbox', 'archive') AND m.from_addr != ''
-                     AND lower(m.from_addr) NOT IN (SELECT lower(data ->> 'email') FROM accounts)),
-                 per AS (
-                   SELECT addr, account_id, folder, label, count(DISTINCT message_id) n FROM s
-                   WHERE role = '' GROUP BY addr, folder HAVING n >= 3),
-                 tot AS (
-                   SELECT addr, account_id, count(DISTINCT message_id) total,
-                          count(DISTINCT CASE WHEN role = '' THEN message_id END) filed
-                   FROM s WHERE addr IN (SELECT addr FROM per) GROUP BY addr, account_id)
-                 SELECT per.addr, per.label, per.account_id, per.n FROM per JOIN tot USING (addr, account_id)
-                 WHERE per.n * 5 >= tot.filed * 4 AND per.n * 2 >= tot.total ORDER BY per.n DESC LIMIT 20",
-            )?;
-            for row in
-                s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))?
-            {
-                let (from, folder, account, n) = row?;
-                if !found.iter().any(|f| f.1 == from) {
-                    let detail = format!("{n} messages from this sender are filed in {folder}.");
-                    found.push((format!("move:{from}"), from, detail, vec![Do::Move { folder }], Some(account)));
-                }
-            }
-            // A folder named after a sender: the way to fill a folder that was just made.
-            let inbox: Vec<(String, String, i64)> = c
-                .prepare(
-                    "SELECT lower(m.from_addr), max(m.from_name), m.account_id FROM messages m JOIN folders f ON f.id = m.folder_id
-                     WHERE f.role = 'inbox' AND m.from_addr != '' GROUP BY lower(m.from_addr), m.account_id
-                     ORDER BY count(*) DESC",
-                )?
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            let mut s = c.prepare("SELECT label, account_id FROM folders WHERE role = ''")?;
-            for row in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
-                let (folder, account) = row?;
-                for (from, _, _) in inbox.iter().filter(|s| s.2 == account && named_after(&folder, &s.0, &s.1)) {
-                    if !found.iter().any(|f| &f.1 == from) {
-                        let detail = format!("The sender’s name matches your {folder} folder.");
-                        found.push((
-                            format!("move:{from}"),
-                            from.clone(),
-                            detail,
-                            vec![Do::Move { folder: folder.clone() }],
-                            Some(account),
-                        ));
-                    }
-                }
-            }
-            let mut s = c.prepare(
-                "SELECT lower(m.from_addr), count(*) FROM messages m JOIN folders f ON f.id = m.folder_id
-                 WHERE f.role = 'inbox' AND m.list_id != '' GROUP BY lower(m.from_addr) HAVING count(*) >= 10 AND max(m.seen) = 0",
-            )?;
-            for row in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
-                let (from, total) = row?;
-                if !found.iter().any(|f| f.1 == from) {
-                    found.push((
-                        format!("unread:{from}"),
-                        from,
-                        format!("None of {total} messages from this list have been opened."),
-                        vec![Do::Read, Do::Archive],
-                        None,
-                    ));
-                }
-            }
-            let mut out = Vec::new();
-            for (key, from, detail, actions, account_id) in found {
-                let dismissed: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM dismissed WHERE key = ?1)", [&key], |r| r.get(0))?;
-                if dismissed || ruled.contains(&from) {
-                    continue;
-                }
-                let rule = Rule {
-                    name: from.clone(),
-                    conditions: vec![Condition { field: Field::From, test: Test::Is, value: from }],
-                    actions,
-                    account_id,
-                    ..Default::default()
-                };
-                out.push(Suggestion { key, detail, rule });
-            }
-            out.truncate(10);
-            Ok(out)
-        })
-    }
-}
-
-/// A suggestion being put together: (key, sender, why, what to do, the account it is for).
-type Idea = (String, String, String, Vec<Do>, Option<i64>);
-
-/// Whether a folder's own name is a word of the sender's name or address (the ending, like
-/// "com", doesn't count).
-fn named_after(folder: &str, addr: &str, name: &str) -> bool {
-    let leaf = folder.rsplit(" / ").next().unwrap_or(folder).to_lowercase();
-    if leaf.chars().count() < 3 {
-        return false;
-    }
-    let addr = addr.rsplit_once('.').map_or(addr, |a| a.0);
-    let name = name.to_lowercase();
-    addr.split(|c: char| !c.is_alphanumeric())
-        .chain(name.split(|c: char| !c.is_alphanumeric()))
-        .any(|word| word == leaf || leaf.strip_suffix('s') == Some(word))
 }
 
 #[cfg(test)]
@@ -540,6 +427,9 @@ mod tests {
         Facts {
             id: 1,
             account: 1,
+            from_name: "Shop".into(),
+            bulk: true,
+            seen: false,
             from: "Shop news@shop.example".into(),
             from_addr: "news@shop.example".into(),
             to: "me@example.com".into(),
@@ -565,6 +455,8 @@ mod tests {
             (c(Field::Size, Test::Over, "10"), true),
             (c(Field::Age, Test::Over, "30"), false),
             (c(Field::Attachment, Test::Lacks, ""), true),
+            (c(Field::List, Test::Contains, ""), true),
+            (c(Field::List, Test::Lacks, ""), false),
         ] {
             assert_eq!(holds(&condition, &facts(), now), expected, "{condition:?}");
         }
@@ -626,7 +518,7 @@ mod tests {
         mail("Trips", "friend@example.test", 3);
         mail("INBOX", "friend@example.test", 10);
 
-        let ideas = store.suggestions().expect("suggestions");
+        let ideas = store.analyze(None).expect("analysis").suggestions;
         let filed: Vec<(String, Do)> = ideas.iter().map(|i| (i.rule.conditions[0].value.clone(), i.rule.actions[0].clone())).collect();
         assert_eq!(
             filed,
@@ -639,7 +531,7 @@ mod tests {
         // The shown name of a nested folder is enough for a rule to find it.
         for idea in &ideas {
             store.save_rule(&idea.rule).expect("save");
-            let inbox = store.matching(&idea.rule, &store.inbox_ids().expect("inbox")).expect("match");
+            let inbox = store.matching(&idea.rule, &store.inbox_ids(None).expect("inbox")).expect("match");
             store.run_rule(&idea.rule, &inbox).expect("run");
         }
         let count = |name: &str| store.uids(id(name)).expect("uids").len();

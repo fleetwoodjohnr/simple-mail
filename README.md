@@ -7,13 +7,19 @@ computer, encrypted. No telemetry, no account with us, no server in the middle.
 
 - Gmail, Outlook and Microsoft 365, iCloud, Yahoo, AOL, Fastmail, Zoho, GMX, Proton (through
   Bridge) and any IMAP/SMTP server.
-- One inbox for every account, conversations, folders you can create, rename and delete, tags, filters and grouping,
+- One inbox for every account, conversations, folders you can create, rename and delete, tags,
   drafts, signatures, templates,
   attachments, undo, undo send, send later, snooze, reminders when nobody replies, one-click
   unsubscribe.
-- Search as you type, offline: `from:` `to:` `subject:` `has:attachment` `is:unread` `tag:work` `before:2026-01-31`
-  `after:` `in:sent`.
-- Rules that sort mail as it arrives, and suggestions worked out on your computer from what you do.
+- Views: a list with its account, filters and grouping, saved under a name of your own.
+- An inbox report: what is important and why, who waits for your reply, and what can wait. It is
+  worked out on your computer by plain rules, not by an AI service. The words it looks for, such
+  as "deadline" or "payment", are English.
+- Search as you type, offline: `from:` `to:` `subject:` `has:attachment` `is:unread` `is:important`
+  `is:waiting` `is:list` `tag:work` `newer:7d` `older:30d` `larger:5` `before:2026-01-31` `after:`
+  `in:sent`.
+- Rules that sort mail as it arrives or, when you run them, mail already in the inbox.
+  Suggestions come from what fills your inbox and what you do with it.
 - Calendar with month, week, day and agenda views, invitations, reminders, CalDAV (iCloud,
   Fastmail and others), Microsoft, Google, and subscribed iCal addresses.
 - Starts at login and stays in the tray, with notifications for new mail.
@@ -59,7 +65,13 @@ Creating new email addresses, mobile apps, PGP and S/MIME, AI features.
 
 ## Build
 
-Needs Rust, Node 24 and, on Linux, `webkit2gtk4.1-devel` and `libayatana-appindicator-gtk3-devel`.
+Needs Rust, Node 24 and, on Linux, a C compiler, `make`, `webkit2gtk4.1-devel` and
+`libayatana-appindicator-gtk3-devel`. OpenSSL is compiled into the app, which on Fedora also takes a
+few Perl modules (only for building: the installed app and its updates don't use them):
+
+```sh
+sudo dnf install perl-FindBin perl-IPC-Cmd perl-Time-Piece
+```
 
 ```sh
 npm ci

@@ -3,7 +3,7 @@
   "productName": "Simple Mail",
   "mainBinaryName": "simple-mail",
   "identifier": "dev.simplemail.desktop",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1471",

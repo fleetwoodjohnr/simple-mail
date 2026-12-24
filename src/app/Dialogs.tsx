@@ -1,9 +1,10 @@
 // Naming and deleting folders and tags.
 import { useState, type ReactNode } from 'react'
 import { api, errorMessage, type Account, type Folder, type Rule } from '../lib/ipc'
-import { folderLabel } from '../lib/mail'
+import { folderLabel, viewsFollowFolders, viewsFollowTag } from '../lib/mail'
 import { Btn, Field, Modal, inputCls } from '../ui'
-import { act, attempt, reloadAll, setFilter, show } from './actions'
+import { act, attempt, reloadAll, saveView, savedViews, setFilter, setViews, show } from './actions'
+import { ViewDialog } from './Views'
 import { get, set, toast, useApp } from './store'
 
 /** A rule that files mail into `folder`, waiting for its condition. */
@@ -76,11 +77,11 @@ function NewFolder({ account }: { account: Account }) {
         await api.createFolder(account.id, name)
         await reloadAll()
         close()
-        const ideas = await api.suggestions().catch(() => [])
+        const ideas = (await api.analyze(account.id).catch(() => null))?.suggestions ?? []
         const fits = ideas.some((i) => i.rule.account_id === account.id && i.rule.actions.some((a) => 'folder' in a && a.folder === label))
         toast(
           `Folder “${label}” created`,
-          fits ? { label: 'See suggested rules', run: () => set({ panel: 'rules', editing: null }) } : { label: 'Add a rule', run: () => set({ panel: 'rules', editing: filingRule(account.id, label) }) },
+          fits ? { label: 'See suggested rules', run: () => set({ mode: 'rules' }) } : { label: 'Add a rule', run: () => set({ editing: filingRule(account.id, label) }) },
         )
       }}
     />
@@ -98,6 +99,7 @@ function DeleteFolder({ folder }: { folder: Folder }) {
       action="Delete folder"
       submit={async () => {
         const off = await api.deleteFolder(folder.id)
+        await setViews(viewsFollowFolders(savedViews(), [folder, ...inside].map((f) => f.id)))
         if ([folder, ...inside].some((f) => get().view === `folder:${f.id}`)) show('inbox')
         await reloadAll()
         close()
@@ -159,10 +161,26 @@ export function Dialogs() {
           action="Rename"
           submit={async (name) => {
             await api.renameTag(dialog.tag, name)
+            await setViews(viewsFollowTag(savedViews(), dialog.tag, name.trim()))
             close()
             if (get().view === `tag:${dialog.tag}`) show(`tag:${name.trim()}`)
             else if (get().filter.tag === dialog.tag) setFilter({ tag: name.trim() })
             await attempt(reloadAll)
+          }}
+        />
+      )
+    case 'view':
+      return <ViewDialog initial={dialog.view} isNew={dialog.isNew} />
+    case 'rename-view':
+      return (
+        <NameDialog
+          title="Rename view"
+          label="View name"
+          initial={dialog.view.name}
+          action="Rename"
+          submit={async (name) => {
+            await saveView({ ...dialog.view, name: name.trim() })
+            close()
           }}
         />
       )
@@ -173,6 +191,7 @@ export function Dialogs() {
           action="Delete tag"
           submit={async () => {
             const off = await api.deleteTag(dialog.tag)
+            await setViews(viewsFollowTag(savedViews(), dialog.tag, null))
             close()
             if (get().view === `tag:${dialog.tag}`) show('inbox')
             else if (get().filter.tag === dialog.tag) setFilter({ tag: '' })

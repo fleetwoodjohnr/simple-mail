@@ -11,10 +11,12 @@ use tauri_plugin_opener::OpenerExt;
 use simple_mail_core::account;
 use simple_mail_core::calendar::{self, Calendar, Occurrence};
 use simple_mail_core::engine::{Engine, Message, Outgoing, Settings};
+use simple_mail_core::insight::Item;
 use simple_mail_core::model::{Account, Folder, Row, Tag};
-use simple_mail_core::rules::{Rule, Suggestion};
+use simple_mail_core::rules::{Ran, Rule};
 use simple_mail_core::send::{Attach, Draft};
 use simple_mail_core::store::{Action, Head};
+use simple_mail_core::suggest::Analysis;
 
 use crate::shell;
 
@@ -314,8 +316,8 @@ pub async fn rules(state: State<'_, App>) -> CmdResult<Vec<Rule>> {
 }
 
 #[tauri::command]
-pub async fn save_rule(state: State<'_, App>, rule: Rule, run_now: bool) -> CmdResult<usize> {
-    Ok(state.engine.save_rule(&rule, run_now)?)
+pub async fn save_rule(state: State<'_, App>, rule: Rule) -> CmdResult<i64> {
+    Ok(state.engine.store.save_rule(&rule)?)
 }
 
 #[tauri::command]
@@ -329,8 +331,27 @@ pub async fn preview_rule(state: State<'_, App>, rule: Rule) -> CmdResult<(usize
 }
 
 #[tauri::command]
-pub async fn suggestions(state: State<'_, App>) -> CmdResult<Vec<Suggestion>> {
-    Ok(state.engine.suggestions()?)
+pub async fn run_rules(state: State<'_, App>, ids: Vec<i64>, account: Option<i64>, dry: bool) -> CmdResult<Ran> {
+    let engine = state.engine.clone();
+    blocking(move || Ok(engine.run_rules(&ids, account, dry)?)).await
+}
+
+/// What the inbox is made of, and rules that would tidy it.
+#[tauri::command]
+pub async fn analyze(state: State<'_, App>, account: Option<i64>) -> CmdResult<Analysis> {
+    let engine = state.engine.clone();
+    blocking(move || Ok(engine.analyze(account)?)).await
+}
+
+#[tauri::command]
+pub async fn report(state: State<'_, App>, account: Option<i64>, days: Option<u32>) -> CmdResult<Vec<Item>> {
+    let engine = state.engine.clone();
+    blocking(move || Ok(engine.report(account, days)?)).await
+}
+
+#[tauri::command]
+pub async fn set_importance(state: State<'_, App>, address: String, important: Option<bool>) -> CmdResult<()> {
+    Ok(state.engine.set_importance(&address, important)?)
 }
 
 #[tauri::command]

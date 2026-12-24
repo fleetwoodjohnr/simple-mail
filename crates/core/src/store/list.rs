@@ -6,10 +6,12 @@ use rusqlite::{Connection, OptionalExtension, Row as SqlRow, ToSql, params, para
 use serde::{Deserialize, Serialize};
 
 use super::Store;
+use crate::insight::{self, AUTOMATED};
 use crate::model::{Op, Row};
 use crate::{Error, Result, now};
 
-const COLUMNS: &str = "m.id, m.account_id, m.thread, m.subject, m.from_name, m.from_addr, m.recipients, m.date, m.snippet, m.nudge";
+const COLUMNS: &str = "m.id, m.account_id, m.thread, m.subject, m.from_name, m.from_addr, m.recipients, m.date, m.snippet, m.nudge,
+    m.list_id != '' OR m.unsubscribe != '', coalesce((SELECT level FROM importance i WHERE i.id = m.id), 1)";
 
 /// Changes wait this long before going to the server, so that Undo usually never leaves this computer.
 pub const UNDO_SECONDS: i64 = 6;
@@ -26,6 +28,8 @@ fn row(r: &SqlRow) -> rusqlite::Result<Row> {
         date: r.get(7)?,
         snippet: r.get(8)?,
         nudge: r.get(9)?,
+        kind: insight::kind(r.get(10)?, &r.get::<_, String>(5)?),
+        level: r.get(11)?,
         count: 1,
         unread: false,
         flagged: false,
@@ -98,15 +102,41 @@ fn tokens(query: &str) -> Vec<String> {
     tokens
 }
 
-/// The SQL for an operator that narrows any list: `is:`, `has:`, `tag:`, `before:`, `after:`.
+const LIST: &str = "(m.list_id != '' OR m.unsubscribe != '')";
+
+/// The SQL for an operator that narrows any list: `is:`, `has:`, `tag:`, `before:`, `after:`,
+/// `newer:7d`, `older:30d`, `larger:5` (MB), and for lists `from:`, `to:` and `subject:`.
 fn condition(key: &str, value: &str) -> Option<String> {
     let key = key.to_ascii_lowercase();
+    // Doubling the quote is all a string in SQLite needs.
+    let text = || (!value.is_empty() && !value.contains('\0')).then(|| value.to_lowercase().replace('\'', "''"));
+    // ponytail: SQLite lowers only a-z, so "É" in a name matches just "é" typed as it is written.
+    let holds = |column: &str| Some(format!("instr(lower({column}), '{}') > 0", text()?));
+    let days = || Some(now() - value.strip_suffix('d').unwrap_or(value).parse::<u32>().ok()? as i64 * 86_400);
     let date = || chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()?.and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp());
     Some(match key.as_str() {
         "has" if value.starts_with("attach") => "m.attach = 1".into(),
         "is" if value == "unread" => "m.seen = 0".into(),
+        "is" if value == "read" => "m.seen = 1".into(),
         "is" if value == "starred" => "m.flagged = 1".into(),
-        // Doubling the quote is all a string in SQLite needs.
+        "is" if value == "important" => "m.id IN (SELECT id FROM importance WHERE level = 2)".into(),
+        "is" if value == "low" => "m.id IN (SELECT id FROM importance WHERE level = 0)".into(),
+        // Asked, and nothing sent in the conversation since.
+        "is" if value == "waiting" => "m.answered = 0 AND m.id IN (SELECT id FROM importance WHERE asks = 1)
+            AND NOT EXISTS (SELECT 1 FROM messages s JOIN folders sf ON sf.id = s.folder_id
+                            WHERE s.account_id = m.account_id AND s.thread = m.thread AND s.date >= m.date AND sf.role = 'sent')"
+            .into(),
+        "is" if value == "list" => LIST.into(),
+        "is" if value == "people" => {
+            let machines: String = AUTOMATED.iter().map(|word| format!(" AND m.from_addr NOT LIKE '%{word}%@%'")).collect();
+            format!("NOT {LIST}{machines}")
+        }
+        "from" => holds("m.from_name || ' ' || m.from_addr")?,
+        "to" => holds("m.recipients || ' ' || m.cc")?,
+        "subject" => holds("m.subject")?,
+        "newer" => format!("m.date >= {}", days()?),
+        "older" => format!("m.date < {}", days()?),
+        "larger" => format!("m.size > {}", value.parse::<u32>().ok()? as i64 * 1_000_000),
         "tag" if !value.contains('\0') => {
             format!("m.message_id IN (SELECT message_id FROM tagged WHERE tag = '{}')", value.replace('\'', "''"))
         }
@@ -331,7 +361,7 @@ fn remember(c: &Connection, m: &Msg, action: &str, folder: &str) -> Result<()> {
 
 impl Store {
     /// A page of conversations. `view` is `inbox`, `unread`, `starred`, `snoozed`, `sent`,
-    /// `drafts`, `trash`, `spam`, `archive`, `folder:<id>` or `tag:<name>`. `filter` narrows it
+    /// `drafts`, `trash`, `spam`, `archive`, `all`, `folder:<id>` or `tag:<name>`. `filter` narrows it
     /// with the search operators (`is:unread tag:work`).
     pub fn list(&self, view: &str, account: Option<i64>, filter: &str, limit: usize) -> Result<Vec<Row>> {
         let narrow: String = tokens(filter)
@@ -344,11 +374,12 @@ impl Store {
             let of_account = account.map_or(String::new(), |a| format!(" AND m.account_id = {a}")) + &narrow;
             let mut rows = Vec::new();
             match view {
-                "starred" => conversations(
+                "starred" | "all" => conversations(
                     c,
                     &format!(
-                        "SELECT {COLUMNS} FROM messages m WHERE m.flagged = 1{of_account}
-                              AND m.folder_id NOT IN (SELECT id FROM folders WHERE role IN ('trash', 'spam')) ORDER BY m.id DESC"
+                        "SELECT {COLUMNS} FROM messages m WHERE {}{of_account}
+                              AND m.folder_id NOT IN (SELECT id FROM folders WHERE role IN ('trash', 'spam')) ORDER BY m.id DESC",
+                        if view == "starred" { "m.flagged = 1" } else { "1" }
                     ),
                     &[],
                     limit,

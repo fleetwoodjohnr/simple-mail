@@ -1,16 +1,10 @@
 import { useState } from 'react'
-import { api, type Account, type Settings } from '../lib/ipc'
-import { Btn, Field, Modal, Switch, cx, inputCls } from '../ui'
+import { api, type Account } from '../lib/ipc'
+import { Btn, Field, Modal, Select, Switch, cx, inputCls } from '../ui'
 import { ACCENTS } from './accents'
-import { attempt, reloadAccounts, reloadCalendars, startUpdate } from './actions'
-import { get, set, toast, useApp } from './store'
+import { attempt, reloadAccounts, reloadCalendars, saveSettings as save, savedViews, setDensity, show, startUpdate } from './actions'
+import { get, set, toast, useApp, type Density } from './store'
 import { applyAccent, applyTheme, type ThemePref } from './theme'
-
-async function save(part: Partial<Settings>) {
-  const settings = { ...get().settings!, ...part }
-  set({ settings })
-  await attempt(() => api.setSettings(settings))
-}
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -24,21 +18,26 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   )
 }
 
-const select = 'h-8 rounded-lg border border-border bg-panel px-2'
-
 function General() {
   const s = useApp((st) => st.settings)!
   const theme = useApp((st) => st.theme)
   const accent = useApp((st) => st.accent)
+  const density = useApp((st) => st.density)
   const autostart = useApp((st) => st.autostart)
   return (
     <>
       <Row label="Appearance">
-        <select aria-label="Appearance" value={theme} onChange={(e) => applyTheme(e.target.value as ThemePref)} className={select}>
+        <Select aria-label="Appearance" value={theme} onChange={(e) => applyTheme(e.target.value as ThemePref)}>
           <option value="system">Match the system</option>
           <option value="light">Light</option>
           <option value="dark">Dark</option>
-        </select>
+        </Select>
+      </Row>
+      <Row label="Message list" hint="Compact fits about half as many again">
+        <Select aria-label="Message list" value={density} onChange={(e) => setDensity(e.target.value as Density)}>
+          <option value="spacious">Spacious</option>
+          <option value="compact">Compact</option>
+        </Select>
       </Row>
       <Row label="Accent color">
         <div role="radiogroup" aria-label="Accent color" className="flex gap-1.5">
@@ -57,24 +56,30 @@ function General() {
         <Switch label="Notify about new mail" checked={s.notifications} onChange={(v) => void save({ notifications: v })} />
       </Row>
       <Row label="Keep whole messages for" hint="Older ones are downloaded when you open them">
-        <select aria-label="Keep whole messages for" value={s.download_days} onChange={(e) => void save({ download_days: Number(e.target.value) })} className={select}>
+        <Select aria-label="Keep whole messages for" value={s.download_days} onChange={(e) => void save({ download_days: Number(e.target.value) })}>
           <option value={30}>30 days</option>
           <option value={90}>3 months</option>
           <option value={365}>1 year</option>
           <option value={1095}>3 years</option>
           <option value={0}>Everything</option>
-        </select>
+        </Select>
       </Row>
       <Row label="Undo send">
-        <select aria-label="Undo send" value={s.undo_send_seconds} onChange={(e) => void save({ undo_send_seconds: Number(e.target.value) })} className={select}>
+        <Select aria-label="Undo send" value={s.undo_send_seconds} onChange={(e) => void save({ undo_send_seconds: Number(e.target.value) })}>
           {[0, 5, 10, 20, 30].map((n) => <option key={n} value={n}>{n ? `${n} seconds` : 'Off'}</option>)}
-        </select>
+        </Select>
       </Row>
       <Row label="Open email links with Simple Mail">
         <Btn onClick={() => void attempt(async () => (await api.setDefaultMail(), toast('Simple Mail now opens email links')))}>Make default</Btn>
       </Row>
     </>
   )
+}
+
+/** Its views go with an account. Another one may get its number, and should then start with a view. */
+const forget = (id: number) => {
+  if (get().account === id) show('inbox')
+  return save({ views: savedViews().filter((v) => v.account !== id), views_seeded: get().settings!.views_seeded.filter((a) => a !== id) })
 }
 
 function AccountRow({ account }: { account: Account }) {
@@ -95,7 +100,7 @@ function AccountRow({ account }: { account: Account }) {
           <>
             <span className="mr-auto text-[12px] text-text-2">Removes its mail from this computer. Nothing is deleted on the server.</span>
             <Btn size="sm" onClick={() => setRemoving(false)}>Keep</Btn>
-            <Btn size="sm" variant="danger" onClick={() => void attempt(async () => (await api.removeAccount(account.id), await reloadAccounts(), await reloadCalendars()))}>Remove</Btn>
+            <Btn size="sm" variant="danger" onClick={() => void attempt(async () => (await api.removeAccount(account.id), await forget(account.id), await reloadAccounts(), await reloadCalendars()))}>Remove</Btn>
           </>
         ) : (
           <>

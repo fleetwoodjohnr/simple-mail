@@ -39,6 +39,19 @@ def row(subject):
     return f"//*[@role='option'][.//div[contains(normalize-space(), {subject!r})]]"
 
 
+def folder(label):
+    return f"//nav//button[.//span[normalize-space()={label!r}]]"
+
+
+def item(text):
+    return f"//*[@role='menuitem'][normalize-space()={text!r}]"
+
+
+def context(s, xpath):
+    element = {"element-6066-11e4-a52e-4f735466cecf": s.wait(xpath)}
+    s.js("const r = arguments[0].getBoundingClientRect(); arguments[0].dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: r.x + 20, clientY: r.y + 10}))", element)
+
+
 def keys(s, text):
     actions = []
     for c in text:
@@ -201,24 +214,101 @@ try:
     until("the archive on the server", lambda: any(m["Subject"] == "Invoice 4021" for m in inbox_of(ME, "secret", "Archive")), 60)
 
     # ---------- a rule ----------
-    s.click("//nav//button[.//span[normalize-space()='Rules']]")
+    MINE = "//button[@role='radio'][starts-with(normalize-space(), 'My rules')]"
+    s.click(folder("Rules"))
+    s.wait("//section[@aria-label='Rules']//h2[normalize-space()='What is in the inbox']")
+    s.shot("07-suggestions")
     s.click(button("New rule"))
     s.type_into("//input[@aria-label='Value']", "news@letters.example")
     s.click(button("Preview"))
     s.wait("//*[contains(., 'Matches 6 messages')]")
     s.shot("07-rule")
     s.click(button("Save rule"))
-    s.wait("//*[contains(@aria-label, 'Enable')]")
-    s.click("//div[@role='dialog']//button[@aria-label='Close']")
+    s.wait("//*[contains(., 'Rule saved and applied to 6 messages')]")
+    s.click(folder("Inbox"))
     gone(s, row("Weekly digest"))
-    # What a rule did to existing mail can be taken back, then done again.
-    s.click("//button[normalize-space()='Undo']")
+    # What a rule did to existing mail can be taken back, then done again by running the rules.
+    s.click(button("Undo"))
     s.wait(row("Weekly digest"))
-    s.click("//nav//button[.//span[normalize-space()='Rules']]")
-    s.click("//button[.//div[contains(., 'news@letters.example')]]")
-    s.click(button("Save rule"))
-    s.click("//div[@role='dialog']//button[@aria-label='Close']")
-    gone(s, row("Weekly digest"))
+    for again in (True, False):
+        s.click(folder("Rules"))
+        s.click(MINE)
+        s.wait("//*[contains(@aria-label, 'Enable')]")
+        s.click(button("Run rules now"))
+        s.wait("//div[@role='dialog']//*[@role='status'][normalize-space()='Will change 6 messages']")
+        s.shot("07-run-rules")
+        s.click("//div[@role='dialog']//button[normalize-space()='Run']")
+        s.wait("//*[contains(., 'Rules applied to 6 messages')]")
+        s.click(folder("Inbox"))
+        gone(s, row("Weekly digest"))
+        if again:
+            s.click(button("Undo"))
+            s.wait(row("Weekly digest"))
+
+    # ---------- saved views ----------
+    s.click(button("Unread"))
+    s.wait("//button[normalize-space()='Unread' and @aria-pressed='true']")
+    s.click(button("Save as a view"))
+    s.type_into(field("View name"), "To read")
+    s.shot("07-new-view")
+    s.click(button("Save view"))
+    s.wait(folder("To read"))
+    s.wait("//section[@aria-label='Messages']//h1[normalize-space()='To read']")
+    # A view that was changed can be saved again.
+    s.click(button("Important"))
+    s.wait("//*[contains(., 'This view has changed')]")
+    s.shot("07-view-changed")
+    s.click(button("Save changes"))
+    gone(s, "//*[normalize-space()='This view has changed']")
+    s.click(folder("Inbox"))
+    s.wait("//button[normalize-space()='Unread' and @aria-pressed='false']")
+    s.click(folder("To read"))
+    s.wait("//button[normalize-space()='Important' and @aria-pressed='true']")
+    context(s, folder("To read"))
+    s.click(item("Rename…"))
+    s.type_into(field("View name"), "Must read")
+    s.click(button("Rename"))
+    s.wait(folder("Must read"))
+    context(s, folder("Must read"))
+    s.click(item("Delete"))
+    gone(s, folder("Must read"))
+    s.click(button("Undo"))
+    s.wait(folder("Must read"))
+    context(s, folder("Must read"))
+    s.click(item("Delete"))
+    gone(s, folder("Must read"))
+
+    # ---------- the inbox report ----------
+    s.click(folder("Inbox report"))
+    s.wait("//section[@aria-label='Inbox report']//h1")
+    s.click("//button[@role='radio'][normalize-space()='Everything']")
+    s.wait("//section[@aria-label='Inbox report']//h2")
+    time.sleep(1)
+    s.shot("08-report")
+    phish = "//section[@aria-label='Important']//button[contains(., 'Verify your account')]"
+    assert not s.els(phish), "an urgent-sounding fraud is rated important"
+    s.click(folder("Inbox"))
+
+    # ---------- writing ----------
+    s.click(button("New message"))
+    s.click("//input[@aria-label='To']")
+    keys(s, "Bob Jones <bob@example.test>, not-an-address,")
+    s.wait("//button[@aria-label='Remove Bob Jones']")
+    s.wait("//*[contains(., 'is not an email address')]")
+    s.click("//button[@aria-label='Remove not-an-address']")
+    s.type_into("//input[@aria-label='Subject']", "Plans for the week")
+    s.click("//*[@aria-label='Message' and @contenteditable='true']")
+    keys(s, "Some words that must stay.")
+    s.shot("08-compose")
+    s.click(button("Minimise message"))
+    s.shot("08-compose-minimised")
+    s.click(button("Restore"))
+    s.click(button("Expand"))
+    assert "must stay" in s.js("return document.querySelector('[contenteditable=true]').innerText"), "the text was lost"
+    s.wait("//*[@role='status'][normalize-space()='Saved in Drafts']")
+    s.shot("08-compose-expanded")
+    s.click(button("Discard"))
+    gone(s, "//div[@aria-label='New message']")
 
     # ---------- calendar ----------
     s.click("//button[@role='tab'][normalize-space()='Calendar']")
@@ -267,7 +357,8 @@ try:
     s.click(button("See suggested rules"))
     s.wait("//*[contains(., 'name matches your Ann folder')]")
     s.shot("10-suggestion")
-    s.click("//div[@role='dialog']//div[p[normalize-space()='ann@example.test']]//button[normalize-space()='Accept']")
+    s.click("//li[.//p[contains(., 'name matches your Ann folder')]]//input[@type='checkbox']")
+    s.click(button("Add and run"))
     until("Ann's mail in the new folder", lambda: any(m["Subject"] == "Invitation: Planning session" for m in inbox_of(ME, "secret", "Ann")), 60)
     # A rule can name a folder that doesn't exist yet, and one inside another.
     s.click(button("New rule"))
@@ -276,31 +367,21 @@ try:
     s.type_into("//input[@aria-label='Folder']", "People/Bob")
     s.wait("//*[contains(., 'is a new folder')]")
     s.click(button("Save rule"))
-    s.click("//div[@role='dialog']//button[@aria-label='Close']")
+    gone(s, "//div[@role='dialog']")
     until("Bob's mail in the nested folder", lambda: any(m["Subject"] == "Lunch on Friday?" for m in inbox_of(ME, "secret", "People.Bob")), 60)
     s.click("//nav//button[.//span[normalize-space()='People / Bob']]")
     s.wait(row("Lunch on Friday?"))
     s.shot("10-folders")
 
     # ---------- renaming and deleting folders ----------
-    def context(xpath):
-        element = {"element-6066-11e4-a52e-4f735466cecf": s.wait(xpath)}
-        s.js("const r = arguments[0].getBoundingClientRect(); arguments[0].dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: r.x + 20, clientY: r.y + 10}))", element)
-
-    def folder(label):
-        return f"//nav//button[.//span[normalize-space()={label!r}]]"
-
-    def item(text):
-        return f"//*[@role='menuitem'][normalize-space()={text!r}]"
-
-    context(folder("People / Bob"))
+    context(s, folder("People / Bob"))
     s.click(item("Rename…"))
     s.type_into(field("Folder name"), "People/Robert")
     s.click(button("Rename"))
     s.wait(folder("People / Robert"))
     until("the renamed folder with its mail", lambda: any(m["Subject"] == "Lunch on Friday?" for m in inbox_of(ME, "secret", "People.Robert")), 60)
     s.wait(row("Lunch on Friday?"))
-    context(folder("Ann"))
+    context(s, folder("Ann"))
     s.click(item("Delete…"))
     s.shot("10-delete-folder")
     s.click(button("Delete folder"))
@@ -309,8 +390,9 @@ try:
     assert not inbox_of(ME, "secret", "Ann"), "the folder is still on the server"
 
     # ---------- a rule that files and tags ----------
-    s.click("//nav//button[.//span[normalize-space()='Rules']]")
-    s.wait("//div[@role='dialog']//*[contains(., 'People / Robert')]")
+    s.click(folder("Rules"))
+    s.click(MINE)
+    s.wait("//section[@aria-label='Rules']//li[contains(., 'People / Robert')]")
     assert s.els("//button[@role='switch' and @aria-checked='false']"), "the rule for the deleted folder is still on"
     s.click(button("New rule"))
     s.type_into("//input[@aria-label='Value']", "security")
@@ -321,7 +403,7 @@ try:
     s.type_into("//input[@aria-label='Tag']", "urgent")
     s.shot("10-file-and-tag")
     s.click(button("Save rule"))
-    s.click("//div[@role='dialog']//button[@aria-label='Close']")
+    gone(s, "//div[@role='dialog']")
     s.click(folder("urgent"))
     s.wait(row("Verify your account") + "//span[normalize-space()='urgent']")
     s.click(folder("Alerts"))
@@ -335,18 +417,24 @@ try:
     s.type_into(field("Tag name"), "finance")
     s.click(button("Create tag"))
     s.wait(row("Invoice 4021") + "//span[normalize-space()='finance']")
+    s.click(button("More filters"))
     choose(s, "//select[@aria-label='Filter by tag']", "finance")
     gone(s, row("Weekly digest"))
     s.wait(row("Invoice 4021"))
     s.click(button("Clear"))
     s.wait(row("Weekly digest"))
+    s.click(button("More filters"))
     s.click(button("With attachments"))
+    s.shot("10-filters")
     gone(s, row("Weekly digest"))
     s.wait(row("Invoice 4021"))
-    s.click(button("With attachments"))
+    s.click(button("Clear"))
     choose(s, "//select[@aria-label='Group by']", "sender")
     s.wait("//section[@aria-label='Messages']//h3[normalize-space()='News Weekly']")
     s.shot("10-grouped")
+    s.click("//button[@aria-label='Select all in News Weekly']")
+    s.wait("//*[normalize-space()='6 selected']")
+    s.click(button("Clear selection"))
     choose(s, "//select[@aria-label='Group by']", "tag")
     s.wait("//section[@aria-label='Messages']//h3[normalize-space()='finance']")
     s.wait("//section[@aria-label='Messages']//h3[normalize-space()='No tag']")
@@ -363,6 +451,29 @@ try:
     s.click(row("Lunch on Friday?"))
     time.sleep(1)
     s.shot("12-reader-dark")
+    s.click(folder("Inbox report"))
+    s.click("//button[@role='radio'][normalize-space()='Everything']")
+    time.sleep(1)
+    s.shot("13-report-dark")
+    s.click(folder("Rules"))
+    time.sleep(1)
+    s.shot("13-rules-dark")
+    s.click(folder("Archive"))
+    s.click(button("Settings"))
+    choose(s, "//select[@aria-label='Message list']", "compact")
+    keys(s, ESCAPE)
+    s.click(row("Invoice 4021"))
+    time.sleep(1)
+    s.shot("14-compact-dark")
+    s.click(button("Settings"))
+    choose(s, "//select[@aria-label='Message list']", "spacious")
+    choose(s, "//select[@aria-label='Appearance']", "light")
+    keys(s, ESCAPE)
+    time.sleep(1)
+    s.shot("15-reader-light")
+    s.window(940, 640)
+    time.sleep(1)
+    s.shot("16-narrow")
     assert not hits, f"something reached out: {hits}"
     print("smoke: ok")
 except BaseException:

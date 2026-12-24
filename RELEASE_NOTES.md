@@ -1,4 +1,5 @@
-Rename and delete folders, tag mail by hand or by rule, and filter and group your lists.
+A new look, saved views, an inbox report that shows what matters, and rules you can run on the mail
+you already have, with suggestions drawn from your whole inbox.
 
 **Before you start**
 - Gmail, iCloud, Yahoo, AOL, Fastmail and Zoho need an app password. Outlook and Microsoft 365 need

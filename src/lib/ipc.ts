@@ -11,7 +11,13 @@ export interface Folder { id: number; account_id: number; name: string; label: s
 export interface Row {
   id: number; account_id: number; thread: string; subject: string; from_name: string; from_addr: string; recipients: string
   date: number; snippet: string; count: number; unread: boolean; flagged: boolean; attach: boolean; answered: boolean; nudge: boolean; tags: string[]
+  kind: Kind
+  /** 0 can wait, 1 normal, 2 important. */
+  level: number
 }
+export type Kind = 'person' | 'list' | 'automated'
+/** A conversation in the inbox report. */
+export interface Item extends Row { reasons: string[]; summary: string; waiting: boolean; unsubscribe: boolean }
 export interface Head {
   id: number; account_id: number; from_name: string; from_addr: string; recipients: string; cc: string; date: number
   subject: string; snippet: string; message_id: string; unread: boolean; flagged: boolean; attach: boolean; role: string
@@ -45,11 +51,17 @@ export type Test = 'contains' | 'lacks' | 'is' | 'ends' | 'over' | 'under'
 export interface Condition { field: Field; test: Test; value: string }
 export type Do = { kind: 'move' | 'label'; folder: string } | { kind: 'tag'; tag: string } | { kind: 'archive' | 'trash' | 'read' | 'star' | 'silence' }
 export interface Rule { id: number; name: string; enabled: boolean; account_id: number | null; all: boolean; conditions: Condition[]; actions: Do[] }
-export interface Suggestion { key: string; detail: string; rule: Rule }
+/** `ids`: the inbox messages it would act on now. */
+export interface Suggestion { key: string; detail: string; ids: number[]; samples: string[]; rule: Rule }
+export interface Analysis {
+  total: number; unread: number; old: number; people: number; lists: number; automated: number; ruled: number
+  senders: { addr: string; name: string; kind: Kind; count: number; opened: number }[]; suggestions: Suggestion[]
+}
+export interface Ran { total: number; rules: [number, number][] }
 export interface Template { name: string; body: string }
 export interface Settings {
   download_days: number; undo_send_seconds: number; notifications: boolean; images: boolean; image_senders: string[]
-  templates: Template[]; microsoft_client: string; google_client: string; google_secret: string; background: boolean
+  templates: Template[]; views: unknown[]; views_seeded: number[]; microsoft_client: string; google_client: string; google_secret: string; background: boolean
   updates: boolean; update_seen: number; update_checked: number
 }
 export interface Calendar {
@@ -107,10 +119,14 @@ export const api = {
   unsend: (id: number) => invoke<Draft>('unsend', { id }),
   forwarded: (id: number) => invoke<Attach[]>('forwarded', { id }),
   rules: () => invoke<Rule[]>('rules'),
-  saveRule: (rule: Rule, runNow: boolean) => invoke<number>('save_rule', { rule, runNow }),
+  /** Returns the rule's id. */
+  saveRule: (rule: Rule) => invoke<number>('save_rule', { rule }),
+  runRules: (ids: number[], account: number | null, dry: boolean) => invoke<Ran>('run_rules', { ids, account, dry }),
   deleteRule: (id: number) => invoke<void>('delete_rule', { id }),
   previewRule: (rule: Rule) => invoke<[number, Head[]]>('preview_rule', { rule }),
-  suggestions: () => invoke<Suggestion[]>('suggestions'),
+  analyze: (account: number | null) => invoke<Analysis>('analyze', { account }),
+  report: (account: number | null, days: number | null) => invoke<Item[]>('report', { account, days }),
+  setImportance: (address: string, important: boolean | null) => invoke<void>('set_importance', { address, important }),
   dismissSuggestion: (key: string) => invoke<void>('dismiss_suggestion', { key }),
   settings: () => invoke<Settings>('settings'),
   setSettings: (settings: Settings) => invoke<void>('set_settings', { settings }),

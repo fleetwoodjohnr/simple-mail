@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Plus, RefreshCw, TriangleAlert } from 'lucid
 import { api, type Calendar, type EventInput, type Occurrence } from '../lib/ipc'
 import { clock, hourLabel } from '../lib/format'
 import { addDays, dateValue, dayStart, days, monthGrid, onDay, place, seconds, timeValue, utcMidnight, weekOf } from '../lib/calendar'
-import { Btn, Field, IconBtn, Modal, Segmented, cx, inputCls } from '../ui'
+import { Btn, Field, IconBtn, Modal, Segmented, Select, cx, inputCls } from '../ui'
 import { attempt, reloadCalendars } from './actions'
 import { set, useApp } from './store'
 
@@ -19,10 +19,10 @@ export function CalendarSidebar() {
   const calendars = useApp((s) => s.calendars)
   const toggle = (c: Calendar) => void attempt(async () => (await api.setCalendar(c.id, c.name, c.color, !c.enabled), await reloadCalendars()))
   return (
-    <nav aria-label="Calendars" className="flex w-56 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border bg-panel-2 px-2 py-3">
-      <h2 className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-text-3">Calendars</h2>
+    <nav aria-label="Calendars" className="flex w-60 shrink-0 flex-col gap-px overflow-y-auto px-2 pb-3 pt-1">
+      <h2 className="px-3 pb-1 text-[12px] font-medium text-text-3">Calendars</h2>
       {calendars.map((c) => (
-        <label key={c.id} className="flex h-8 shrink-0 items-center gap-2.5 rounded-lg px-2.5 hover:bg-hover">
+        <label key={c.id} className="flex h-8 shrink-0 items-center gap-2.5 rounded-[10px] px-3 hover:bg-hover">
           <input type="checkbox" checked={c.enabled} onChange={() => toggle(c)} style={{ accentColor: colorOf(c) }} />
           <span className="min-w-0 flex-1 truncate" title={c.name}>{c.name}</span>
           {c.error && <TriangleAlert className="size-3.5 shrink-0 text-danger" aria-label={c.error}><title>{c.error}</title></TriangleAlert>}
@@ -114,9 +114,9 @@ function EventEditor({ event, onClose }: { event: Occurrence; onClose: () => voi
         <input autoFocus aria-label="Title" placeholder="Title" value={form.summary} onChange={(e) => update({ summary: e.target.value })} className={inputCls} />
         {!readonly && (
           <Field label="Calendar">
-            <select value={form.calendar} disabled={existing} onChange={(e) => update({ calendar: Number(e.target.value) })} className={inputCls}>
+            <Select value={form.calendar} disabled={existing} onChange={(e) => update({ calendar: Number(e.target.value) })} className="w-full">
               {writable.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
+            </Select>
           </Field>
         )}
         <label className="flex items-center gap-2"><input type="checkbox" checked={form.all_day} onChange={(e) => update({ all_day: e.target.checked })} /> All day</label>
@@ -147,16 +147,16 @@ function EventEditor({ event, onClose }: { event: Occurrence; onClose: () => voi
         </div>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Repeats">
-            <select value={form.repeat} onChange={(e) => update({ repeat: e.target.value })} className={inputCls}>
+            <Select value={form.repeat} onChange={(e) => update({ repeat: e.target.value })} className="w-full">
               {REPEATS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               {!REPEATS.some(([v]) => v === form.repeat) && <option value={form.repeat}>Custom</option>}
-            </select>
+            </Select>
           </Field>
           <Field label="Reminder">
-            <select value={String(form.alarm)} onChange={(e) => update({ alarm: e.target.value === 'null' ? null : Number(e.target.value) })} className={inputCls}>
+            <Select value={String(form.alarm)} onChange={(e) => update({ alarm: e.target.value === 'null' ? null : Number(e.target.value) })} className="w-full">
               {ALARMS.map(([v, l]) => <option key={l} value={String(v)}>{l}</option>)}
               {!ALARMS.some(([v]) => v === form.alarm) && <option value={String(form.alarm)}>{form.alarm} minutes before</option>}
-            </select>
+            </Select>
           </Field>
         </div>
         <Field label="Location"><input value={form.location} onChange={(e) => update({ location: e.target.value })} className={inputCls} /></Field>
@@ -186,7 +186,7 @@ function Month({ anchor, events, onOpen, onDayOpen }: { anchor: Date; events: Oc
   const today = dateValue(new Date())
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="grid grid-cols-7 border-b border-border text-[11px] font-semibold uppercase tracking-wide text-text-3">
+      <div className="grid grid-cols-7 border-b border-border text-[12px] font-medium text-text-3">
         {grid.slice(0, 7).map((d) => <div key={d.getDay()} className="px-2 py-1">{d.toLocaleDateString(undefined, { weekday: 'short' })}</div>)}
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-7 grid-rows-6">
@@ -308,12 +308,12 @@ export function CalendarView() {
       : anchor.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
 
   return (
-    <section aria-label="Calendar" className="flex min-w-0 flex-1 flex-col bg-panel">
-      <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
+    <section aria-label="Calendar" className="sheet flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-2.5">
         <Btn size="sm" onClick={() => setAnchor(dayStart(new Date()))}>Today</Btn>
         <IconBtn label="Earlier" onClick={() => step(-1)}><ChevronLeft className="size-4" /></IconBtn>
         <IconBtn label="Later" onClick={() => step(1)}><ChevronRight className="size-4" /></IconBtn>
-        <h1 className="flex-1 truncate text-[15px] font-semibold">{title}</h1>
+        <h1 className="flex-1 truncate text-[17px] font-semibold tracking-[-0.015em]">{title}</h1>
         <IconBtn label="Sync calendars" onClick={() => void attempt(async () => (await api.syncCalendars(), await reloadCalendars()))}><RefreshCw className="size-4" /></IconBtn>
         <Segmented label="View" value={span} onChange={setSpan} options={[{ value: 'month', label: 'Month' }, { value: 'week', label: 'Week' }, { value: 'day', label: 'Day' }, { value: 'agenda', label: 'Agenda' }]} />
         <Btn size="sm" variant="primary" onClick={() => setEditing(blank(anchor))}><Plus className="size-3.5" /> New event</Btn>

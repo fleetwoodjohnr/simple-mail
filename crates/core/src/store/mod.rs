@@ -94,6 +94,7 @@ impl Store {
             2 => {}
             _ => return Err(Error::new("This mail database was made by a newer version of Simple Mail")),
         }
+        write.execute_batch(include_str!("insight.sql"))?;
         Ok(Store { read: Mutex::new(connect(path, key)?), write: Mutex::new(write) })
     }
 

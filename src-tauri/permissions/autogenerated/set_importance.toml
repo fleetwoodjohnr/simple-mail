@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-importance"
+description = "Enables the set_importance command without any pre-configured scope."
+commands.allow = ["set_importance"]
+
+[[permission]]
+identifier = "deny-set-importance"
+description = "Denies the set_importance command without any pre-configured scope."
+commands.deny = ["set_importance"]

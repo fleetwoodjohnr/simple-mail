@@ -17,11 +17,13 @@ use tokio::task::JoinHandle;
 use crate::account::{self, oauth};
 use crate::calendar::{self, Calendar, dav, graph, ical};
 use crate::content::{self, Body, Unsubscribe};
+use crate::insight::Item;
 use crate::model::{Account, Auth, Folder, Op, Row};
-use crate::rules::{Field, Rule, Suggestion};
+use crate::rules::{Field, Ran, Rule};
 use crate::secrets::Secrets;
 use crate::send::{self, Draft};
 use crate::store::{Action, Head, Store, Undo};
+use crate::suggest::Analysis;
 use crate::sync::{self, Secret, Session};
 use crate::{Error, Result, net, now};
 
@@ -73,6 +75,10 @@ pub struct Settings {
     /// Senders whose pictures are loaded.
     pub image_senders: Vec<String>,
     pub templates: Vec<Template>,
+    /// Saved views, kept for the window as it writes them.
+    pub views: Vec<serde_json::Value>,
+    /// Accounts that were given their first view, so that a deleted one stays deleted.
+    pub views_seeded: Vec<i64>,
     pub microsoft_client: String,
     pub google_client: String,
     pub google_secret: String,
@@ -92,6 +98,8 @@ impl Default for Settings {
             images: false,
             image_senders: vec![],
             templates: vec![],
+            views: vec![],
+            views_seeded: vec![],
             microsoft_client: option_env!("SIMPLE_MAIL_MICROSOFT_CLIENT_ID").unwrap_or_default().into(),
             google_client: option_env!("SIMPLE_MAIL_GOOGLE_CLIENT_ID").unwrap_or_default().into(),
             google_secret: option_env!("SIMPLE_MAIL_GOOGLE_CLIENT_SECRET").unwrap_or_default().into(),
@@ -507,6 +515,7 @@ impl Engine {
         let wanted: Vec<(i64, u32)> = self.store.without_raw(folder, 0, 100)?.into_iter().filter(|w| ids.contains(&w.0)).collect();
         sync::fetch_bodies(session, &self.store, name, &wanted).await?;
         self.store.apply_rules(ids)?;
+        self.store.rate_new()?;
         if self.settings().notifications {
             let fresh: Vec<(i64, String, String)> = self.store.read(|c| {
                 let mut s = c.prepare_cached(
@@ -623,6 +632,12 @@ impl Engine {
                 let engine = self.clone();
                 tokio::spawn(async move { engine.sync_calendars().await });
             }
+            if n % 60 == 20 && self.store.rate_new().unwrap_or(false) {
+                self.changed();
+            }
+            if n % 3600 == 200 && self.store.rate_inbox().unwrap_or(false) {
+                self.changed();
+            }
             if n % 3600 == 120 {
                 let aged = self
                     .store
@@ -631,7 +646,7 @@ impl Engine {
                     .into_iter()
                     .filter(|r| r.enabled && r.conditions.iter().any(|c| c.field == Field::Age));
                 for rule in aged {
-                    let _ = self.run_rule_now(&rule);
+                    let _ = self.run_aged_rule(&rule);
                 }
             }
         }
@@ -1056,19 +1071,20 @@ impl Engine {
 
     // ---------- rules ----------
 
-    fn run_rule_now(&self, rule: &Rule) -> Result<(usize, Undo)> {
-        let matched = self.store.matching(rule, &self.store.inbox_ids()?)?;
-        let undo = self.store.run_rule(rule, &matched)?;
+    /// For rules that wait for mail to grow old. Nobody asked for it just now, so Undo skips it.
+    fn run_aged_rule(&self, rule: &Rule) -> Result<()> {
+        let matched = self.store.matching(rule, &self.store.inbox_ids(None)?)?;
+        self.store.run_rule(rule, &matched)?;
         if !matched.is_empty() {
             self.changed();
             self.wake(None, false);
         }
-        Ok((matched.len(), undo))
+        Ok(())
     }
 
     /// How many inbox messages the rule would touch, and the first few of them.
     pub fn preview_rule(&self, rule: &Rule) -> Result<(usize, Vec<Head>)> {
-        let matched = self.store.matching(rule, &self.store.inbox_ids()?)?;
+        let matched = self.store.matching(rule, &self.store.inbox_ids(None)?)?;
         let mut first = Vec::new();
         for &id in matched.iter().take(8) {
             first.extend(self.store.thread(id)?.into_iter().find(|h| h.id == id));
@@ -1076,18 +1092,30 @@ impl Engine {
         Ok((matched.len(), first))
     }
 
-    pub fn save_rule(&self, rule: &Rule, run_now: bool) -> Result<usize> {
-        let id = self.store.save_rule(rule)?;
-        if !run_now {
-            return Ok(0);
+    /// Runs the rules `ids` over the inbox, or one account's; with `dry`, only counts.
+    pub fn run_rules(&self, ids: &[i64], account: Option<i64>, dry: bool) -> Result<Ran> {
+        let rules: Vec<Rule> = self.store.rules()?.into_iter().filter(|r| ids.contains(&r.id)).collect();
+        let (ran, undo) = self.store.run_rules(&rules, &self.store.inbox_ids(account)?, dry)?;
+        if !dry && ran.total > 0 {
+            self.remember(undo);
+            self.changed();
+            self.wake(None, false);
         }
-        let (matched, undo) = self.run_rule_now(&Rule { id, ..rule.clone() })?;
-        self.remember(undo);
-        Ok(matched)
+        Ok(ran)
     }
 
-    pub fn suggestions(&self) -> Result<Vec<Suggestion>> {
-        self.store.suggestions()
+    pub fn analyze(&self, account: Option<i64>) -> Result<Analysis> {
+        self.store.analyze(account)
+    }
+
+    pub fn report(&self, account: Option<i64>, days: Option<u32>) -> Result<Vec<Item>> {
+        self.store.report(account, days)
+    }
+
+    pub fn set_importance(&self, addr: &str, important: Option<bool>) -> Result<()> {
+        self.store.set_importance(addr, important)?;
+        self.changed();
+        Ok(())
     }
 
     // ---------- calendars ----------

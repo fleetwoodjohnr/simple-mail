@@ -5,12 +5,14 @@ pub mod account;
 pub mod calendar;
 pub mod content;
 pub mod engine;
+pub mod insight;
 pub mod model;
 pub mod net;
 pub mod rules;
 pub mod secrets;
 pub mod send;
 pub mod store;
+pub mod suggest;
 pub mod sync;
 pub mod update;
 

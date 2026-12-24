@@ -1,64 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bold, ChevronDown, Italic, Link, List, ListOrdered, Paperclip, Send, Trash2, Underline, X } from 'lucide-react'
+import { Bold, ChevronDown, FileText, Italic, Link, List, ListOrdered, Maximize2, Minimize2, Minus, Paperclip, Send, Trash2, Underline, X } from 'lucide-react'
 import { api, errorMessage, type Attach, type Draft } from '../lib/ipc'
 import { size } from '../lib/format'
-import { escapeHtml, recipients } from '../lib/mail'
-import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuLabel, MenuSep, MenuTrigger, cx, inputCls } from '../ui'
+import { escapeHtml } from '../lib/mail'
+import { Btn, IconBtn, Menu, MenuContent, MenuItem, MenuLabel, MenuSep, MenuTrigger, Select, cx, inputCls } from '../ui'
+import { Recipients } from './Recipients'
 import { attempt, compose, morning, nextMonday } from './actions'
 import { get, set, toast, useApp } from './store'
 
 const LIMIT = 25_000_000
-
-function Recipients({ label, value, onChange, autoFocus, children }: { label: string; value: string; onChange: (v: string) => void; autoFocus?: boolean; children?: React.ReactNode }) {
-  const [found, setFound] = useState<[string, string][]>([])
-  const [at, setAt] = useState(0)
-  const typed = value.split(/[,;]/).pop()!.trim()
-  const choose = ([addr, name]: [string, string]) => {
-    const before = recipients(value).slice(0, typed ? -1 : undefined)
-    onChange([...before, name && name !== addr ? `"${name.replace(/"/g, '')}" <${addr}>` : addr, ''].join(', '))
-    setFound([])
-  }
-  return (
-    <div className="relative flex items-center gap-2 border-b border-border px-4">
-      <span className="w-12 shrink-0 text-text-3">{label}</span>
-      <input
-        autoFocus={autoFocus}
-        aria-label={label}
-        value={value}
-        spellCheck={false}
-        onChange={(e) => {
-          onChange(e.target.value)
-          const last = e.target.value.split(/[,;]/).pop()!.trim()
-          setAt(0)
-          if (!last) return setFound([])
-          void api.contacts(last).then((c) => setFound(c.slice(0, 6)))
-        }}
-        onBlur={() => setTimeout(() => setFound([]), 150)}
-        onKeyDown={(e) => {
-          if (!found.length) return
-          if (e.key === 'ArrowDown') (e.preventDefault(), setAt((at + 1) % found.length))
-          else if (e.key === 'ArrowUp') (e.preventDefault(), setAt((at + found.length - 1) % found.length))
-          else if (e.key === 'Enter' || e.key === 'Tab') (e.preventDefault(), choose(found[at]!))
-          else if (e.key === 'Escape') (e.stopPropagation(), setFound([]))
-        }}
-        className="h-9 min-w-0 flex-1 bg-transparent outline-none"
-      />
-      {children}
-      {found.length > 0 && (
-        <ul role="listbox" className="absolute left-16 top-full z-10 min-w-64 rounded-xl border border-border bg-elev p-1 shadow-[var(--shadow-pop)]">
-          {found.map((c, i) => (
-            <li key={c[0]} role="option" aria-selected={i === at}>
-              <button className={cx('flex w-full gap-2 rounded-lg px-2.5 py-1.5 text-left', i === at && 'bg-hover')} onMouseDown={(e) => (e.preventDefault(), choose(c))}>
-                <span className="truncate">{c[1] || c[0]}</span>
-                {c[1] && <span className="truncate text-text-3">{c[0]}</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
-}
 
 const read = (file: File) =>
   new Promise<Attach>((done, fail) => {
@@ -85,11 +35,15 @@ export function Composer({ initial }: { initial: Draft }) {
   const [copies, setCopies] = useState(!!(initial.cc || initial.bcc))
   const [at, setAt] = useState('')
   const [problem, setProblem] = useState('')
+  const [saved, setSaved] = useState(initial.id !== null)
+  const [dropping, setDropping] = useState(false)
+  const size_ = useApp((s) => s.composer)
   const editor = useRef<HTMLDivElement>(null)
   const id = useRef(initial.id)
   const timer = useRef(0)
   const closed = useRef(false)
   const changed = useRef(false)
+  const edits = useRef(0)
   const latest = useRef(draft)
   latest.current = draft
 
@@ -110,11 +64,16 @@ export function Composer({ initial }: { initial: Draft }) {
   const save = () =>
     (saving.current = saving.current.then(async () => {
       if (closed.current || !changed.current) return
+      const at = edits.current
       const saved = await attempt(() => api.saveDraft(current()))
-      if (saved !== undefined) id.current = saved
+      if (saved === undefined) return
+      id.current = saved
+      if (at === edits.current) setSaved(true)
     }))
   const touch = () => {
     changed.current = true
+    edits.current++
+    setSaved(false)
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(save, 1200)
   }
@@ -184,108 +143,107 @@ export function Composer({ initial }: { initial: Draft }) {
 
   const account = accounts.find((a) => a.id === draft.account_id)
 
+  const minimized = size_ === 'minimized'
+  const expanded = size_ === 'expanded'
+
   return (
-    <div
-      role="dialog"
-      aria-label="New message"
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) (e.preventDefault(), void send(null))
-        if (e.key === 'Escape') close()
-      }}
-      onDragOver={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
-      onDrop={(e) => {
-        if (!e.dataTransfer.files.length) return
-        e.preventDefault()
-        void attach(e.dataTransfer.files)
-      }}
-      className="pop-in fixed bottom-4 right-4 z-[70] flex h-[min(640px,calc(100vh-72px))] w-[min(640px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl border border-border bg-elev shadow-[var(--shadow-pop)]"
-    >
-      <header className="flex items-center gap-2 border-b border-border bg-panel-2 py-1.5 pl-4 pr-2">
-        <span className="flex-1 truncate font-semibold">{draft.subject || 'New message'}</span>
-        <IconBtn label="Save and close" tip={false} onClick={close}><X className="size-4" /></IconBtn>
-      </header>
-      {accounts.length > 1 && (
-        <div className="flex items-center gap-2 border-b border-border px-4">
-          <span className="w-12 shrink-0 text-text-3">From</span>
-          <span className="size-2 rounded-full" style={{ background: account?.color }} />
-          <select aria-label="From" value={draft.account_id} onChange={(e) => update({ account_id: Number(e.target.value) })} className="h-9 flex-1 bg-transparent outline-none">
-            {accounts.map((a) => <option key={a.id} value={a.id} className="bg-elev">{a.name ? `${a.name} <${a.email}>` : a.email}</option>)}
-          </select>
-        </div>
-      )}
-      <Recipients label="To" value={draft.to} onChange={(to) => update({ to })} autoFocus={!initial.to}>
-        {!copies && <button className="text-[12px] text-text-3 hover:text-text" onClick={() => setCopies(true)}>Cc Bcc</button>}
-      </Recipients>
-      {copies && (
-        <>
-          <Recipients label="Cc" value={draft.cc} onChange={(cc) => update({ cc })} />
-          <Recipients label="Bcc" value={draft.bcc} onChange={(bcc) => update({ bcc })} />
-        </>
-      )}
-      <input aria-label="Subject" placeholder="Subject" value={draft.subject} onChange={(e) => update({ subject: e.target.value })} className="h-9 shrink-0 border-b border-border bg-transparent px-4 font-medium outline-none" />
+    <>
+      {expanded && <div aria-hidden className="fade-in fixed inset-0 z-[69] bg-[#17212f]/30 dark:bg-black/55" onClick={() => set({ composer: 'docked' })} />}
       <div
-        ref={editor}
-        role="textbox"
-        aria-multiline
-        aria-label="Message"
-        contentEditable
-        suppressContentEditableWarning
-        onInput={touch}
-        onPaste={(e) => {
-          // Pasted pages can carry trackers and styles; only their words are taken.
-          if (e.clipboardData.files.length) return (e.preventDefault(), void attach(e.clipboardData.files))
-          e.preventDefault()
-          document.execCommand('insertText', false, e.clipboardData.getData('text/plain'))
+        role="dialog"
+        aria-label="New message"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) (e.preventDefault(), void send(null))
+          if (e.key === 'Escape') close()
         }}
-        onDrop={(e) => !e.dataTransfer.files.length && e.preventDefault()}
-        className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-[14px] leading-relaxed outline-none select-text [&_a]:text-accent-ink [&_a]:underline [&_blockquote]:text-text-2 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6"
-      />
-      {draft.attachments.length > 0 && (
-        <ul className="flex max-h-24 flex-wrap gap-2 overflow-y-auto border-t border-border px-4 py-2">
-          {draft.attachments.map((a, i) => (
-            <li key={`${a.name}${i}`} className="flex items-center gap-1.5 rounded-lg border border-border py-0.5 pl-2.5 pr-1 text-[12px]">
-              <span className="max-w-52 truncate">{a.name}</span>
-              <span className="text-text-3">{size(bytes(a))}</span>
-              <IconBtn label={`Remove ${a.name}`} tip={false} size="sm" onClick={() => update({ attachments: draft.attachments.filter((_, j) => j !== i) })}><X className="size-3" /></IconBtn>
-            </li>
-          ))}
-        </ul>
-      )}
-      {link !== null && (
-        <form className="flex gap-2 border-t border-border px-4 py-2" onSubmit={(e) => (e.preventDefault(), addLink())}>
-          <input autoFocus aria-label="Web address" placeholder="Web address for the selected text" value={link} onChange={(e) => setLink(e.target.value)} className={inputCls} />
-          <Btn type="submit" variant="primary">Add link</Btn>
-        </form>
-      )}
-      {problem && <p role="alert" className="px-4 py-1.5 text-danger">{problem}</p>}
-      <footer className="flex items-center gap-1 border-t border-border bg-panel-2 px-3 py-2">
-        <Btn variant="primary" className="rounded-r-none" onClick={() => void send(null)}><Send className="size-3.5" /> Send</Btn>
-        <Menu>
-          <MenuTrigger asChild><Btn variant="primary" aria-label="Send later" className="-ml-1 rounded-l-none px-1.5"><ChevronDown className="size-4" /></Btn></MenuTrigger>
-          <MenuContent>
-            <MenuLabel>Send later</MenuLabel>
-            <MenuItem onSelect={() => void send(morning(1))}>Tomorrow morning</MenuItem>
-            <MenuItem onSelect={() => void send(nextMonday())}>Monday morning</MenuItem>
-            <MenuItem onSelect={() => setAt(at || new Date(Date.now() + 3_600_000 - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16))}>Pick a time…</MenuItem>
-            <MenuSep />
-            <MenuLabel>Remind me if no reply</MenuLabel>
-            {([[null, 'Off'], [1, 'After 1 day'], [3, 'After 3 days'], [7, 'After a week']] as const).map(([days, label]) => (
-              <MenuItem key={label} onSelect={() => update({ remind_days: days })}>{draft.remind_days === days ? `✓ ${label}` : label}</MenuItem>
-            ))}
-          </MenuContent>
-        </Menu>
-        {at && (
-          <form className="flex items-center gap-1" onSubmit={(e) => (e.preventDefault(), void send(Math.floor(new Date(at).getTime() / 1000)))}>
-            <input type="datetime-local" aria-label="Send at" value={at} onChange={(e) => setAt(e.target.value)} className={cx(inputCls, 'w-48')} />
-            <Btn type="submit">Schedule</Btn>
-            <IconBtn label="Don't schedule" tip={false} onClick={() => setAt('')}><X className="size-3.5" /></IconBtn>
-          </form>
+        onDragOver={(e) => e.dataTransfer.types.includes('Files') && (e.preventDefault(), setDropping(true))}
+        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDropping(false)}
+        onDrop={(e) => {
+          setDropping(false)
+          if (!e.dataTransfer.files.length) return
+          e.preventDefault()
+          void attach(e.dataTransfer.files)
+        }}
+        className={cx(
+          'pop-in fixed z-[70] flex flex-col overflow-hidden rounded-[18px] bg-elev shadow-[var(--shadow-pop)]',
+          minimized && 'bottom-4 right-4 w-[320px]',
+          expanded && 'inset-0 m-auto h-[min(860px,calc(100vh-64px))] w-[min(960px,calc(100vw-64px))]',
+          size_ === 'docked' && 'bottom-4 right-4 h-[min(680px,calc(100vh-76px))] w-[min(620px,calc(100vw-32px))]'
         )}
-        {!at && (
-          <div className="ml-2 flex gap-0.5" onMouseDown={(e) => e.preventDefault()}>
+      >
+        <header className={cx('flex shrink-0 items-center gap-0.5 py-2 pl-5 pr-2.5', minimized && 'cursor-pointer')} onClick={() => minimized && set({ composer: 'docked' })}>
+          <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{(minimized && draft.subject) || (initial.in_reply_to ? 'Reply' : 'New message')}</span>
+          <span role="status" className="mr-2 text-[12px] text-text-3">{saved ? 'Saved in Drafts' : ''}</span>
+          <span className="flex" onClick={(e) => e.stopPropagation()}>
+            <IconBtn label={minimized ? 'Restore' : 'Minimise message'} tip={false} onClick={() => set({ composer: minimized ? 'docked' : 'minimized' })}>{minimized ? <Maximize2 className="size-3.5" /> : <Minus className="size-4" />}</IconBtn>
+            {!minimized && <IconBtn label={expanded ? 'Dock' : 'Expand'} tip={false} onClick={() => set({ composer: expanded ? 'docked' : 'expanded' })}>{expanded ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}</IconBtn>}
+            <IconBtn label="Save and close" tip={false} onClick={close}><X className="size-4" /></IconBtn>
+          </span>
+        </header>
+        {/* Shrunk, not removed or hidden: the text lives in the page, and hidden text loses its lines when saved. */}
+        <div inert={minimized} className={cx('relative flex min-h-0 flex-col overflow-hidden', minimized ? 'h-0' : 'flex-1')}>
+          {accounts.length > 1 && (
+            <div className="flex items-center gap-3 border-b border-border px-5 py-1">
+              <span className="w-10 shrink-0 text-text-3">From</span>
+              <span className="size-2 shrink-0 rounded-full" style={{ background: account?.color }} />
+              <Select aria-label="From" value={draft.account_id} onChange={(e) => update({ account_id: Number(e.target.value) })} className="!border-transparent !bg-transparent !pl-0">
+                {accounts.map((a) => <option key={a.id} value={a.id}>{a.name ? `${a.name} <${a.email}>` : a.email}</option>)}
+              </Select>
+            </div>
+          )}
+          <Recipients label="To" value={initial.to} onChange={(to) => update({ to })} autoFocus={!initial.to}>
+            {!copies && <button type="button" className="h-7 shrink-0 rounded-md px-1.5 text-[12px] font-medium text-text-3 hover:bg-hover hover:text-text" onClick={() => setCopies(true)}>Cc Bcc</button>}
+          </Recipients>
+          {copies && (
+            <>
+              <Recipients label="Cc" value={initial.cc} onChange={(cc) => update({ cc })} />
+              <Recipients label="Bcc" value={initial.bcc} onChange={(bcc) => update({ bcc })} />
+            </>
+          )}
+          <input aria-label="Subject" placeholder="Subject" value={draft.subject} onChange={(e) => update({ subject: e.target.value })} className="h-[52px] shrink-0 bg-transparent px-5 pt-1 text-[18px] font-semibold tracking-[-0.015em] !outline-none placeholder:font-medium placeholder:text-text-3" />
+          <div
+            ref={editor}
+            role="textbox"
+            aria-multiline
+            aria-label="Message"
+            contentEditable
+            suppressContentEditableWarning
+            onInput={touch}
+            onPaste={(e) => {
+              // Pasted pages can carry trackers and styles; only their words are taken.
+              if (e.clipboardData.files.length) return (e.preventDefault(), void attach(e.clipboardData.files))
+              e.preventDefault()
+              document.execCommand('insertText', false, e.clipboardData.getData('text/plain'))
+            }}
+            onDrop={(e) => !e.dataTransfer.files.length && e.preventDefault()}
+            className="min-h-0 flex-1 overflow-y-auto px-5 py-2 text-[14.5px] leading-[1.65] !outline-none select-text [&_a]:text-accent-ink [&_a]:underline [&_blockquote]:text-text-2 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6"
+          />
+          {draft.attachments.length > 0 && (
+            <ul aria-label="Attachments" className="flex max-h-32 shrink-0 flex-wrap gap-2 overflow-y-auto px-5 py-2.5">
+              {draft.attachments.map((a, i) => (
+                <li key={`${a.name}${i}`} className="flex h-12 items-center gap-2.5 rounded-xl bg-panel-2 pl-3 pr-1.5">
+                  <FileText className="size-4 shrink-0 text-accent-ink" />
+                  <span className="min-w-0 leading-tight">
+                    <span className="block max-w-48 truncate text-[12.5px] font-medium">{a.name}</span>
+                    <span className="block text-[11.5px] text-text-3">{size(bytes(a))}</span>
+                  </span>
+                  <IconBtn label={`Remove ${a.name}`} tip={false} size="sm" onClick={() => update({ attachments: draft.attachments.filter((_, j) => j !== i) })}><X className="size-3.5" /></IconBtn>
+                </li>
+              ))}
+            </ul>
+          )}
+          {link !== null && (
+            <form className="flex shrink-0 gap-2 px-5 py-2" onSubmit={(e) => (e.preventDefault(), addLink())}>
+              <input autoFocus aria-label="Web address" placeholder="Web address for the selected text" value={link} onChange={(e) => setLink(e.target.value)} className={inputCls} />
+              <Btn type="submit" variant="primary">Add link</Btn>
+            </form>
+          )}
+          {problem && <p role="alert" className="mx-5 mb-1 rounded-[10px] bg-danger/10 px-3 py-2 text-danger">{problem}</p>}
+          <div role="toolbar" aria-label="Formatting" className="mx-4 flex shrink-0 items-center gap-0.5" onMouseDown={(e) => e.preventDefault()}>
             <IconBtn label="Bold" shortcut="Mod-b" onClick={() => format('bold')}><Bold className="size-4" /></IconBtn>
             <IconBtn label="Italic" shortcut="Mod-i" onClick={() => format('italic')}><Italic className="size-4" /></IconBtn>
             <IconBtn label="Underline" shortcut="Mod-u" onClick={() => format('underline')}><Underline className="size-4" /></IconBtn>
+            <span aria-hidden className="mx-1.5 h-4 w-px bg-border" />
             <IconBtn label="Bulleted list" onClick={() => format('insertUnorderedList')}><List className="size-4" /></IconBtn>
             <IconBtn label="Numbered list" onClick={() => format('insertOrderedList')}><ListOrdered className="size-4" /></IconBtn>
             <IconBtn
@@ -299,25 +257,52 @@ export function Composer({ initial }: { initial: Draft }) {
               <Link className="size-4" />
             </IconBtn>
           </div>
-        )}
-        <div className="flex-1" />
-        {draft.remind_days && <span className="text-[11.5px] text-text-3">Reminder in {draft.remind_days} d</span>}
-        {templates.length > 0 && (
-          <Menu>
-            <MenuTrigger asChild><Btn variant="ghost" size="sm">Templates</Btn></MenuTrigger>
-            <MenuContent>
-              {templates.map((t) => (
-                <MenuItem key={t.name} onSelect={() => format('insertText', t.body)}>{t.name}</MenuItem>
-              ))}
-            </MenuContent>
-          </Menu>
-        )}
-        <label className="inline-flex size-7 cursor-default items-center justify-center rounded-md text-text-2 hover:bg-hover" title="Attach files">
-          <Paperclip className="size-4" />
-          <input type="file" multiple aria-label="Attach files" className="sr-only" onChange={(e) => void attach(e.target.files).then(() => (e.target.value = ''))} />
-        </label>
-        <IconBtn label="Discard" onClick={() => void discard()}><Trash2 className="size-4" /></IconBtn>
-      </footer>
-    </div>
+          <footer className="mt-1.5 flex shrink-0 flex-wrap items-center gap-1 border-t border-border px-4 py-3">
+            <Btn variant="primary" className="rounded-r-none !px-4" onClick={() => void send(null)}><Send className="size-3.5" /> Send</Btn>
+            <Menu>
+              <MenuTrigger asChild><Btn variant="primary" aria-label="Send later" className="-ml-[3px] rounded-l-none !px-1.5"><ChevronDown className="size-4" /></Btn></MenuTrigger>
+              <MenuContent>
+                <MenuLabel>Send later</MenuLabel>
+                <MenuItem onSelect={() => void send(morning(1))}>Tomorrow morning</MenuItem>
+                <MenuItem onSelect={() => void send(nextMonday())}>Monday morning</MenuItem>
+                <MenuItem onSelect={() => setAt(at || new Date(Date.now() + 3_600_000 - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16))}>Pick a time…</MenuItem>
+                <MenuSep />
+                <MenuLabel>Remind me if no reply</MenuLabel>
+                {([[null, 'Off'], [1, 'After 1 day'], [3, 'After 3 days'], [7, 'After a week']] as const).map(([days, label]) => (
+                  <MenuItem key={label} onSelect={() => update({ remind_days: days })}>{draft.remind_days === days ? `✓ ${label}` : label}</MenuItem>
+                ))}
+              </MenuContent>
+            </Menu>
+            {at && (
+              <form className="ml-1 flex items-center gap-1" onSubmit={(e) => (e.preventDefault(), void send(Math.floor(new Date(at).getTime() / 1000)))}>
+                <input type="datetime-local" aria-label="Send at" value={at} onChange={(e) => setAt(e.target.value)} className={cx(inputCls, '!w-48')} />
+                <Btn type="submit">Schedule</Btn>
+                <IconBtn label="Don't schedule" tip={false} onClick={() => setAt('')}><X className="size-3.5" /></IconBtn>
+              </form>
+            )}
+            {draft.remind_days && !at && <span className="ml-2 text-[12px] text-text-3">Reminds you after {draft.remind_days === 1 ? '1 day' : `${draft.remind_days} days`}</span>}
+            <div className="flex-1" />
+            {templates.length > 0 && (
+              <Menu>
+                <MenuTrigger asChild><Btn variant="ghost">Templates</Btn></MenuTrigger>
+                <MenuContent>
+                  {templates.map((t) => (
+                    <MenuItem key={t.name} onSelect={() => format('insertText', t.body)}>{t.name}</MenuItem>
+                  ))}
+                </MenuContent>
+              </Menu>
+            )}
+            <label className="inline-flex size-8 cursor-default items-center justify-center rounded-lg text-text-2 focus-within:outline-2 focus-within:outline-accent hover:bg-hover hover:text-text" title="Attach files">
+              <Paperclip className="size-4" />
+              <input type="file" multiple aria-label="Attach files" className="sr-only" onChange={(e) => void attach(e.target.files).then(() => (e.target.value = ''))} />
+            </label>
+            <IconBtn label="Discard" onClick={() => void discard()}><Trash2 className="size-4" /></IconBtn>
+          </footer>
+          {dropping && (
+            <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-accent bg-elev/90 text-[15px] font-semibold text-accent-ink">Drop files to attach them</div>
+          )}
+        </div>
+      </div>
+    </>
   )
 }

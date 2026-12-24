@@ -58,13 +58,23 @@ pub struct Folder {
     pub unread: i64,
 }
 
-/// One conversation in a list.
 #[derive(Debug, Clone, Serialize)]
 pub struct Tag {
     pub name: String,
     pub color: String,
 }
 
+/// Who a message comes from, as far as its headers tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Person,
+    List,
+    /// A machine that takes no answers.
+    Automated,
+}
+
+/// One conversation in a list.
 #[derive(Debug, Clone, Serialize)]
 pub struct Row {
     /// The newest message of the conversation in this view.
@@ -84,6 +94,9 @@ pub struct Row {
     pub answered: bool,
     /// Asked to be reminded and nobody replied.
     pub nudge: bool,
+    pub kind: Kind,
+    /// 0 can wait, 1 normal, 2 important.
+    pub level: i64,
     pub tags: Vec<String>,
 }
 

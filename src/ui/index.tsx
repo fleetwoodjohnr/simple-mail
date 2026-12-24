@@ -1,7 +1,9 @@
-import { forwardRef, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type ReactNode } from 'react'
+import { forwardRef, useRef, useState, type ButtonHTMLAttributes, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import { DropdownMenu, Tooltip, Dialog, Popover, Switch as RSwitch, ContextMenu } from 'radix-ui'
 import { Check, ChevronRight, X } from 'lucide-react'
 import { formatShortcut } from '../app/commands'
+import { ACCENTS } from '../app/accents'
+import { initials } from '../lib/format'
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 
@@ -38,12 +40,12 @@ export const Btn = forwardRef<HTMLButtonElement, BtnProps>(function Btn({ varian
       ref={ref}
       {...p}
       className={cx(
-        'inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-[background,box-shadow,color,transform] duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45',
+        'inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] font-medium transition-[background,box-shadow,color,transform] duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45',
         size === 'sm' && 'h-7 px-2.5 text-[12px]',
-        size === 'md' && 'h-8 px-3 text-[13px]',
+        size === 'md' && 'h-[34px] px-3.5 text-[13px]',
         size === 'lg' && 'h-10 px-4 text-[14px]',
-        variant === 'primary' && 'bg-accent text-accent-fg shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_1px_2px_rgb(0_0_0/0.15)] hover:brightness-110',
-        variant === 'secondary' && 'border border-border bg-panel text-text shadow-[0_1px_1px_rgb(0_0_0/0.04)] hover:bg-hover',
+        variant === 'primary' && 'bg-accent text-accent-fg hover:brightness-110',
+        variant === 'secondary' && 'border border-border bg-panel text-text hover:border-border-strong hover:bg-panel-2',
         variant === 'ghost' && 'text-text-2 hover:bg-hover hover:text-text',
         variant === 'soft' && 'bg-accent-soft text-accent-ink hover:brightness-105',
         variant === 'danger' && 'bg-danger-strong text-white hover:brightness-110',
@@ -64,8 +66,8 @@ export const IconBtn = forwardRef<HTMLButtonElement, IconBtnProps>(function Icon
       aria-pressed={active === undefined ? undefined : active}
       {...p}
       className={cx(
-        'inline-flex shrink-0 select-none items-center justify-center rounded-md text-text-2 transition-colors duration-100 hover:bg-hover hover:text-text disabled:pointer-events-none disabled:opacity-40',
-        size === 'md' ? 'h-7 min-w-7 px-1' : 'h-6 min-w-6 px-0.5',
+        'inline-flex shrink-0 select-none items-center justify-center rounded-lg text-text-2 transition-colors duration-100 hover:bg-hover hover:text-text disabled:pointer-events-none disabled:opacity-40',
+        size === 'md' ? 'h-8 min-w-8 px-1' : 'h-6 min-w-6 px-0.5',
         active && 'bg-accent-soft text-accent-ink hover:bg-accent-soft hover:text-accent-ink',
         className
       )}
@@ -158,7 +160,7 @@ export function MenuCheck({ children, checked, ...p }: ComponentProps<typeof Dro
 }
 
 export const MenuSep = () => <DropdownMenu.Separator className="-mx-1 my-1 h-px bg-border" />
-export const MenuLabel = ({ children }: { children: ReactNode }) => <DropdownMenu.Label className="px-2.5 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-text-3">{children}</DropdownMenu.Label>
+export const MenuLabel = ({ children }: { children: ReactNode }) => <DropdownMenu.Label className="px-2.5 pb-1 pt-2 text-[11px] font-medium text-text-3">{children}</DropdownMenu.Label>
 
 export function SubMenu({ label, icon, children }: { label: ReactNode; icon?: ReactNode; children: ReactNode }) {
   return (
@@ -254,17 +256,17 @@ export function Modal({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fade-in fixed inset-0 z-[80] bg-black/25 backdrop-blur-[2px] dark:bg-black/50" />
+        <Dialog.Overlay className="fade-in fixed inset-0 z-[80] bg-[#17212f]/30 dark:bg-black/55" />
         <Dialog.Content
           style={{ width }}
           // Dialogs that close by giving the grid focus (closeDialog, focusGrid) keep it there: Radix's own return of focus
           // to the opener runs on a timer, later, and would take it away again.
           onCloseAutoFocus={(e) => document.activeElement?.hasAttribute('data-doc-focus') && e.preventDefault()}
-          className="dialog-in fixed left-1/2 top-1/2 z-[81] max-h-[86vh] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-border bg-elev text-text shadow-[var(--shadow-pop)] outline-none"
+          className="dialog-in fixed left-1/2 top-1/2 z-[81] max-h-[86vh] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-[18px] bg-elev text-text shadow-[var(--shadow-pop)] outline-none"
         >
           <div className="flex items-start justify-between gap-4 px-6 pb-2 pt-5">
             <div>
-              <Dialog.Title className="text-[16px] font-semibold tracking-[-0.01em]">{title}</Dialog.Title>
+              <Dialog.Title className="text-[17px] font-semibold tracking-[-0.015em]">{title}</Dialog.Title>
               {description ? <Dialog.Description className="mt-1 text-[13px] leading-relaxed text-text-2">{description}</Dialog.Description> : <Dialog.Description className="sr-only">{title}</Dialog.Description>}
             </div>
             <Dialog.Close asChild>
@@ -297,7 +299,29 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
 }
 
 export const inputCls =
-  'h-8 w-full rounded-lg border border-border bg-panel px-2.5 text-[13px] text-text outline-none transition-shadow placeholder:text-text-3 focus:border-accent focus:shadow-[0_0_0_3px_var(--accent-soft)]'
+  'h-[34px] w-full rounded-[9px] border border-border bg-panel px-3 text-[13px] text-text outline-none transition-shadow placeholder:text-text-3 focus:border-accent focus:shadow-[0_0_0_3px_var(--accent-soft)]'
+
+/** A native select; `sm` for toolbars. */
+export function Select({ small, className, ...p }: ComponentProps<'select'> & { small?: boolean }) {
+  return <select {...p} className={cx('select', small && 'select-sm', className)} />
+}
+
+/** A filter that is on or off. */
+export function Chip({ on, className, ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { on: boolean }) {
+  return (
+    <button type="button" aria-pressed={on} {...p} className={cx('inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[12px] font-medium transition-colors', on ? 'bg-accent text-accent-fg' : 'bg-hover text-text-2 hover:bg-active hover:text-text', className)} />
+  )
+}
+
+/** The same colour for a sender everywhere. */
+export function Avatar({ name, addr, size = 36 }: { name: string; addr: string; size?: number }) {
+  const hash = [...addr.toLowerCase()].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7)
+  return (
+    <span aria-hidden className="avatar flex shrink-0 items-center justify-center rounded-[30%] font-semibold" style={{ '--who': ACCENTS[hash % ACCENTS.length]!.color, width: size, height: size, fontSize: size * 0.36 } as CSSProperties}>
+      {initials(name || addr) || '?'}
+    </span>
+  )
+}
 
 export function Field({ label, children, hint }: { label: ReactNode; children: ReactNode; hint?: ReactNode }) {
   return (
@@ -311,7 +335,7 @@ export function Field({ label, children, hint }: { label: ReactNode; children: R
 
 export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: ReactNode; title?: string }[]; onChange: (v: T) => void; label: string }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-lg bg-hover p-0.5">
+    <div role="radiogroup" aria-label={label} className="inline-flex rounded-[9px] bg-hover p-[3px]">
       {options.map((o) => (
         <button
           key={o.value}
@@ -320,7 +344,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
           aria-checked={value === o.value}
           title={o.title}
           onClick={() => onChange(o.value)}
-          className={cx('h-7 rounded-md px-2.5 text-[12px] font-medium text-text-2 transition-all', value === o.value && 'bg-panel text-text shadow-[0_1px_2px_rgb(0_0_0/0.1)]')}
+          className={cx('h-7 rounded-md px-2.5 text-[12px] font-medium text-text-2 transition-all', value === o.value && 'bg-panel text-text shadow-[0_1px_2px_rgb(0_0_0/0.1)] dark:bg-border-strong')}
         >
           {o.label}
         </button>

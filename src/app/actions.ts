@@ -1,9 +1,9 @@
 // Everything a button, menu, key or event makes happen.
-import { api, errorMessage, type Action, type Draft, type Row } from '../lib/ipc'
-import { NO_FILTER, answer, arrange, emptyDraft, filterQuery, fromMailto, type Filter, type Group } from '../lib/mail'
+import { api, errorMessage, type Action, type Draft, type Row, type Rule, type Settings } from '../lib/ipc'
+import { NO_FILTER, accountLabel, answer, arrange, emptyDraft, filterQuery, folderLabel, fromMailto, lookOf, readViews, starterViews, type Filter, type Group, type Look, type View } from '../lib/mail'
 import { fullDate } from '../lib/format'
 import { define } from './commands'
-import { get, set, toast } from './store'
+import { get, set, storedGroup, toast } from './store'
 import { applyTheme } from './theme'
 
 /** Runs something and tells the person when it fails. */
@@ -17,19 +17,21 @@ export async function attempt<T>(work: () => Promise<T>): Promise<T | undefined>
 
 export const isDark = () => document.documentElement.classList.contains('dark')
 
+export const accountNames = () => new Map(get().accounts.map((a) => [a.id, accountLabel(a, get().accounts)]))
+
 let listing = 0
 /** Reads the list again. Only the newest request is applied. */
 export async function reload() {
   const n = ++listing
   const { view, account, query, filter, limit } = get()
   const rows = view === 'outbox' || (view === 'drafts' && !query) ? [] : await attempt(() => api.list(view, account, query, filterQuery(filter), limit))
-  if (n === listing && rows) set((s) => ({ rows: arrange(rows, s.group), selected: s.selected.filter((id) => rows.some((r) => r.id === id)) }))
+  if (n === listing && rows) set((s) => ({ rows: arrange(rows, s.group, { accounts: accountNames() }), selected: s.selected.filter((id) => rows.some((r) => r.id === id)) }))
 }
 
 export async function reloadAll() {
   // The list is asked for at the same time, so it isn't drawn a step after the sidebar.
   const [folders, tags, drafts, outbox] = await Promise.all([api.folders(), api.tags(), api.drafts(), api.outbox(), reload()])
-  set({ folders, tags, drafts, outbox })
+  set((s) => ({ folders, tags, drafts, outbox, mailVersion: s.mailVersion + 1 }))
   const { open, rows, thread } = get()
   if (open === null) return
   // The conversation may have a new newest message.
@@ -43,6 +45,7 @@ export async function reloadAccounts() {
   const accounts = await api.accounts()
   set({ accounts })
   if (!accounts.length) set({ panel: 'add-account' })
+  await seedViews()
   await reloadAll()
 }
 
@@ -51,9 +54,70 @@ export async function reloadCalendars() {
   set((s) => ({ calendarVersion: s.calendarVersion + 1 }))
 }
 
+const fresh = () => ({ mode: 'mail' as const, selected: [], cursor: null, open: null, thread: [], limit: 300, rows: [] })
+
 export function show(view: string, account: number | null = null) {
-  set({ mode: 'mail', view, account, query: '', selected: [], cursor: null, open: null, thread: [], limit: 300, rows: [], filter: NO_FILTER })
+  set({ ...fresh(), view, account, query: '', filter: NO_FILTER, group: storedGroup(), savedView: null })
   void reload()
+}
+
+// ---------- settings and saved views ----------
+
+export async function saveSettings(part: Partial<Settings>) {
+  const settings = { ...get().settings!, ...part }
+  set({ settings })
+  await attempt(() => api.setSettings(settings))
+}
+
+export const savedViews = () => readViews(get().settings?.views)
+export const setViews = (views: View[]) => saveSettings({ views })
+
+/** Each account starts with a view of its own inbox. */
+export async function seedViews() {
+  const { accounts, settings } = get()
+  const more = settings && starterViews(accounts, savedViews(), settings.views_seeded)
+  if (more) await saveSettings({ views: more.views, views_seeded: more.seeded })
+}
+
+export function openView(v: View) {
+  const id = v.view.startsWith('folder:') ? Number(v.view.slice(7)) : null
+  const lost = id !== null && !get().folders.some((f) => f.id === id)
+  if (lost) toast('The folder of this view no longer exists. Showing the inbox instead.')
+  set({ ...fresh(), view: lost ? 'inbox' : v.view, account: v.account, query: v.query, filter: v.filter, group: v.group, savedView: v.id })
+  void reload()
+}
+
+/** The list on screen, as a view would store it. */
+export const currentLook = (): Look => lookOf(get())
+export const newView = (look = currentLook()): View => ({ id: crypto.randomUUID(), name: '', start: false, ...look })
+
+export async function saveView(view: View) {
+  const others = savedViews().map((v) => (view.start && v.id !== view.id ? { ...v, start: false } : v))
+  await setViews(others.some((v) => v.id === view.id) ? others.map((v) => (v.id === view.id ? view : v)) : [...others, view])
+}
+
+export async function deleteView(view: View) {
+  const before = savedViews()
+  await setViews(before.filter((v) => v.id !== view.id))
+  if (get().savedView === view.id) show('inbox')
+  toast(`Deleted the view “${view.name}”`, {
+    label: 'Undo',
+    run: () => {
+      const views = savedViews()
+      const at = before.findIndex((v) => v.id === view.id)
+      return views.some((v) => v.id === view.id) ? undefined : setViews([...views.slice(0, at), view, ...views.slice(at)])
+    },
+  })
+}
+
+export function setAccount(account: number | null) {
+  set({ account, selected: [], cursor: null, limit: 300 })
+  void reload()
+}
+
+export function setDensity(density: 'spacious' | 'compact') {
+  localStorage.setItem('simple-mail-density', density)
+  set({ density })
 }
 
 export function setFilter(change: Partial<Filter>) {
@@ -62,7 +126,8 @@ export function setFilter(change: Partial<Filter>) {
 }
 
 export function setGroup(group: Group) {
-  localStorage.setItem('simple-mail-group', group)
+  // Grouping chosen inside a saved view belongs to that view.
+  if (!get().savedView) localStorage.setItem('simple-mail-group', group)
   set({ group })
   void reload()
 }
@@ -136,11 +201,14 @@ export async function undo() {
 }
 
 export function compose(draft?: Draft) {
-  const { accounts, account, composing } = get()
-  if (composing) return
+  const { accounts, account, composing, composer } = get()
+  if (composing) {
+    if (composer === 'minimized') set({ composer: 'docked' })
+    return toast('Finish or close the message you are writing first')
+  }
   const from = accounts.find((a) => a.id === account) ?? accounts[0]
   if (!from) return set({ panel: 'add-account' })
-  set({ composing: draft ?? emptyDraft(from.id) })
+  set({ composing: draft ?? emptyDraft(from.id), composer: 'docked' })
 }
 
 export function composeLink(link: string) {
@@ -161,6 +229,42 @@ export async function reply(kind: 'reply' | 'all' | 'forward', id?: number) {
     compose(draft)
   })
 }
+
+export const unsubscribe = (id: number) =>
+  attempt(async () => {
+    const left = await api.unsubscribe(id)
+    if (left?.startsWith('mailto:')) composeLink(left)
+    else toast(left ? 'Opened the unsubscribe page' : 'Unsubscribed')
+  })
+
+// ---------- rules ----------
+
+/** The folder a typed name refers to, if one of the rule's accounts has it. */
+export function ruleFolder(rule: Rule, typed: string) {
+  const wanted = folderLabel(typed).toLowerCase()
+  return get().folders.find((f) => !f.role && (rule.account_id === null || f.account_id === rule.account_id) && (f.label.toLowerCase() === wanted || f.name === typed))
+}
+
+/** Saves rules, first making the folders and tags they name, and runs them over the inbox if asked. */
+export async function installRules(rules: Rule[], run: boolean) {
+  const ids: number[] = []
+  for (const rule of rules) {
+    for (const a of rule.actions) {
+      if ('tag' in a) await api.createTag(a.tag)
+      if (!('folder' in a) || ruleFolder(rule, a.folder)) continue
+      for (const account of get().accounts.filter((x) => rule.account_id === null || x.id === rule.account_id)) await api.createFolder(account.id, folderLabel(a.folder))
+      set({ folders: await api.folders() })
+    }
+    const actions = rule.actions.map((a) => ('folder' in a ? { ...a, folder: ruleFolder(rule, a.folder)?.label ?? folderLabel(a.folder) } : a))
+    ids.push(await api.saveRule({ ...rule, actions }))
+  }
+  const ran = run ? await api.runRules(ids, null, false) : null
+  await reloadAll()
+  const what = ids.length === 1 ? 'Rule saved' : `${ids.length} rules saved`
+  toast(ran?.total ? `${what} and applied to ${messages(ran.total)}` : what, ran?.total ? { label: 'Undo', run: undo } : undefined)
+}
+
+export const messages = (n: number) => (n === 1 ? '1 message' : `${n.toLocaleString()} messages`)
 
 export const imageProxy = () => (navigator.userAgent.includes('Windows') ? 'http://sm.localhost/img?u=' : 'sm://localhost/img?u=')
 
@@ -197,13 +301,17 @@ export function defineCommands() {
     { id: 'forward', label: 'Forward', keys: 'f', when: () => mail() && get().thread.length > 0, run: () => reply('forward') },
     { id: 'go-inbox', label: 'Go to Inbox', keys: 'Mod-1', run: () => show('inbox') },
     { id: 'go-calendar', label: 'Go to Calendar', keys: 'Mod-2', run: () => set({ mode: 'calendar' }) },
+    { id: 'go-report', label: 'Go to Inbox report', keys: 'Mod-3', run: () => set({ mode: 'report' }) },
+    { id: 'go-all', label: 'Go to All mail', run: () => show('all') },
     { id: 'go-starred', label: 'Go to Starred', run: () => show('starred') },
     { id: 'go-snoozed', label: 'Go to Snoozed', run: () => show('snoozed') },
     { id: 'go-sent', label: 'Go to Sent', run: () => show('sent') },
     { id: 'go-drafts', label: 'Go to Drafts', run: () => show('drafts') },
     { id: 'go-archive', label: 'Go to Archive', run: () => show('archive') },
     { id: 'go-trash', label: 'Go to Trash', run: () => show('trash') },
-    { id: 'rules', label: 'Rules and suggestions', run: () => set({ panel: 'rules' }) },
+    { id: 'rules', label: 'Rules and suggestions', run: () => set({ mode: 'rules' }) },
+    { id: 'run-rules', label: 'Run rules now', run: () => set({ panel: 'run-rules', running: [] }) },
+    { id: 'save-view', label: 'Save this list as a view', when: mail, run: () => set({ dialog: { kind: 'view', view: newView(), isNew: true } }) },
     { id: 'settings', label: 'Settings', keys: 'Mod-,', global: true, run: () => set({ panel: 'settings' }) },
     { id: 'add-account', label: 'Add an account', run: () => set({ panel: 'add-account' }) },
     { id: 'shortcuts', label: 'Keyboard shortcuts', keys: 'Shift-?', run: () => set({ panel: 'shortcuts' }) },

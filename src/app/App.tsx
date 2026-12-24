@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { CalendarDays, Mail, Minus, Search, Settings2, Square, SquarePen, X } from 'lucide-react'
+import { CalendarDays, Mail, Minus, Search, Settings2, Square, X } from 'lucide-react'
 import { api } from '../lib/ipc'
 import { Btn, IconBtn, TooltipProvider, cx } from '../ui'
-import { attempt, composeLink, defineCommands, reload, reloadAll, reloadCalendars, search, startUpdate } from './actions'
-import { handleKeydown, runCommand } from './commands'
+import { attempt, composeLink, defineCommands, openView, reload, reloadAll, reloadCalendars, savedViews, search, seedViews, startUpdate } from './actions'
+import { handleKeydown } from './commands'
 import { dismissToast, get, set, useApp } from './store'
 import { startTheme } from './theme'
 import { Sidebar } from './Sidebar'
@@ -15,7 +15,8 @@ import { Composer } from './Composer'
 import { CalendarView } from './CalendarView'
 import { AddAccount } from './AddAccount'
 import { SettingsDialog } from './Settings'
-import { Rules } from './Rules'
+import { RuleEditor, Rules, RunRules } from './Rules'
+import { Report } from './Report'
 import { Palette, Shortcuts } from './Palette'
 import { Dialogs } from './Dialogs'
 
@@ -46,7 +47,9 @@ async function start() {
   await attempt(async () => {
     const s = await api.startup()
     set({ version: s.version, accounts: s.accounts, settings: s.settings, keyring: s.keyring, autostart: s.autostart })
-    await Promise.all([reloadAll(), reloadCalendars()])
+    await Promise.all([reloadAll(), reloadCalendars(), seedViews()])
+    const first = savedViews().find((v) => v.start)
+    if (first) openView(first)
     set({ ready: true, panel: s.accounts.length ? null : 'add-account' })
     if (s.compose) composeLink(s.compose)
     void startUpdate(true)
@@ -67,24 +70,21 @@ function TitleBar({ welcome }: { welcome: boolean }) {
     return () => window.removeEventListener('resize', check)
   }, [])
   return (
-    <header data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-workspace pl-3 pr-1.5">
+    <header data-tauri-drag-region className="flex h-[52px] shrink-0 items-center gap-2 pl-3 pr-2">
       {welcome ? (
         <div data-tauri-drag-region className="h-full flex-1" />
       ) : (
         <>
-          <div role="tablist" aria-label="Section" className="flex gap-0.5 rounded-lg bg-hover p-0.5">
+          <div role="tablist" aria-label="Section" className="flex rounded-[10px] bg-hover p-[3px]">
             {([['mail', 'Mail', Mail], ['calendar', 'Calendar', CalendarDays]] as const).map(([id, label, Icon]) => (
-              <button key={id} role="tab" aria-selected={mode === id} onClick={() => set({ mode: id })} className={cx('flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium', mode === id ? 'bg-panel shadow-[0_1px_2px_rgb(0_0_0/0.1)]' : 'text-text-2')}>
+              <button key={id} role="tab" aria-selected={(mode === 'calendar') === (id === 'calendar')} onClick={() => set({ mode: id })} className={cx('flex h-7 items-center gap-1.5 rounded-lg px-3 text-[12.5px] font-medium', (mode === 'calendar') === (id === 'calendar') ? 'bg-panel shadow-[var(--shadow-panel)]' : 'text-text-2 hover:text-text')}>
                 <Icon className="size-3.5" />
                 {label}
               </button>
             ))}
           </div>
-          <Btn variant="primary" size="sm" onClick={() => void runCommand('compose')}>
-            <SquarePen className="size-3.5" /> New message
-          </Btn>
           <div data-tauri-drag-region className="h-full flex-1" />
-          <label className="flex h-8 w-[clamp(180px,34vw,440px)] items-center gap-2 rounded-lg border border-border bg-panel px-2.5 focus-within:border-accent">
+          <label className="flex h-9 w-[clamp(200px,40vw,560px)] items-center gap-2.5 rounded-xl border border-transparent bg-panel px-3.5 shadow-[var(--shadow-panel)] focus-within:border-accent">
             <Search className="size-3.5 shrink-0 text-text-3" />
             <input
               id="search"
@@ -94,7 +94,8 @@ function TitleBar({ welcome }: { welcome: boolean }) {
                 if (e.key === 'Escape') (search(''), e.currentTarget.blur())
                 if (e.key === 'Enter' || e.key === 'ArrowDown') e.currentTarget.blur()
               }}
-              placeholder="Search mail  (from: to: subject: has:attachment before: after:)"
+              placeholder="Search all mail, or try from:ann has:attachment"
+              title="from: to: subject: tag: has:attachment is:unread is:important is:waiting is:list newer:7d older:30d larger:5 before:2026-01-31 after: in:sent"
               aria-label="Search mail"
               spellCheck={false}
               className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-text-3"
@@ -133,7 +134,7 @@ function Toasts() {
   return (
     <div role="status" className="pointer-events-none fixed bottom-4 left-4 z-[120] flex flex-col items-start gap-2">
       {toasts.map((t) => (
-        <div key={t.id} className="pop-in pointer-events-auto flex max-w-[min(520px,45vw)] break-words [overflow-wrap:anywhere] items-center gap-3 rounded-xl bg-[#1c1c22] py-2 pl-4 pr-2 text-[13px] text-white shadow-lg dark:bg-[#f0f0f3] dark:text-[#18181b]">
+        <div key={t.id} className="pop-in pointer-events-auto flex max-w-[min(520px,45vw)] break-words [overflow-wrap:anywhere] items-center gap-3 rounded-xl bg-[#17212f] py-2 pl-4 pr-2 text-[13px] text-white shadow-lg dark:bg-[#f0f0f3] dark:text-[#17212f]">
           <span>{t.text}</span>
           {t.action && (
             <button className="rounded-md px-2 py-1 font-semibold underline-offset-2 hover:underline" onClick={() => (dismissToast(t.id), void t.action!.run())}>
@@ -175,9 +176,9 @@ export function App() {
 
   return (
     <TooltipProvider>
-      <div className="flex h-full flex-col bg-bg text-[13px] text-text">
+      <div className="flex h-full flex-col bg-workspace text-[13px] text-text">
         <TitleBar welcome={welcome} />
-        <main className="flex min-h-0 flex-1">
+        <main className={cx('flex min-h-0 flex-1', !welcome && 'gap-2 pb-2 pr-2')}>
           {welcome ? (
             <AddAccount page />
           ) : (
@@ -185,6 +186,10 @@ export function App() {
               <Sidebar />
               {!ready ? null : mode === 'calendar' ? (
                 <CalendarView />
+              ) : mode === 'rules' ? (
+                <Rules />
+              ) : mode === 'report' ? (
+                <Report />
               ) : (
                 <>
                   <MessageList />
@@ -198,7 +203,8 @@ export function App() {
       {composing && <Composer initial={composing} />}
       {panel === 'add-account' && !welcome && <AddAccount />}
       {panel === 'settings' && <SettingsDialog />}
-      {panel === 'rules' && <Rules />}
+      {panel === 'run-rules' && <RunRules />}
+      <RuleEditor />
       {panel === 'palette' && <Palette />}
       {panel === 'shortcuts' && <Shortcuts />}
       <Dialogs />
