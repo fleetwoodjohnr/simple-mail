@@ -1,5 +1,9 @@
-A new look, saved views, an inbox report that shows what matters, and rules you can run on the mail
-you already have, with suggestions drawn from your whole inbox.
+Fixes Simple Mail disappearing on Fedora. Fedora has an unrelated developer library that is also
+called simple-mail, with a higher version number, and system updates replaced the app with it.
+
+**If the app disappeared:** download the rpm below and install it with `sudo dnf install ./` and the
+file's name. Your mail and settings are still there. Windows, macOS, Debian and
+Ubuntu were not affected.
 
 **Before you start**
 - Gmail, iCloud, Yahoo, AOL, Fastmail and Zoho need an app password. Outlook and Microsoft 365 need

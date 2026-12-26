@@ -3,7 +3,7 @@
   "productName": "Simple Mail",
   "mainBinaryName": "simple-mail",
   "identifier": "dev.simplemail.desktop",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1471",
@@ -58,6 +58,7 @@
         "recommends": ["gnome-keyring"]
       },
       "rpm": {
+        "epoch": 1,
         "desktopTemplate": "simple-mail.desktop",
         "depends": ["libayatana-appindicator-gtk3"]
       }

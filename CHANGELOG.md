@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+- Fixed: on Fedora, a system update could replace the app with an unrelated package. Fedora has a
+  developer library that is also called simple-mail, with a higher version number (3.1.0), so dnf
+  took it for an update. The rpm now always counts as newer. Mail and settings were not affected.
+
 ## 0.1.4
 
 - A new, calmer look: more room, sender initials in colour, panels in place of borders. A compact
